@@ -43,9 +43,12 @@ function validate(o:SimulationOptions,p:DiseaseProfile) {
 async function simulate(o:SimulationOptions,p:DiseaseProfile,enabled:boolean,base:number,seed:number):Promise<ScenarioResult>{
   const n=CITY_POPULATION[o.city], width=Math.ceil(Math.sqrt(n));
   let current=new Uint8Array(n), next=new Uint8Array(n);
-  current[Math.min(n-1,Math.floor(Math.ceil(n/width)/2)*width+Math.floor(width/2))]=I;
+  // Small central cluster: a single index case dies out by chance in ~1 of 5 seeds.
+  const center=Math.min(n-1,Math.floor(Math.ceil(n/width)/2)*width+Math.floor(width/2));
+  let initial=0;
+  for(const k of [center,center-1,center+1,center-width,center+width]) if(k>=0&&k<n&&current[k]!==I){current[k]=I; initial++;}
   const vaccinatedUntil=new Uint16Array(n);
-  const counts=[n-1,0,1,0,0];
+  const counts=[n-initial,0,initial,0,0];
   const v=o.vaccination;
   const campaignStart=((v?.week??1)-1)*7+1;
   const campaignDays=(v?.campaignWeeks??4)*7;
