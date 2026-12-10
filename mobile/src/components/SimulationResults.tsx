@@ -16,7 +16,8 @@ const pct = (n: number) => n.toFixed(2).replace('.', ',') + '%';
 const show = (n: number | undefined) => n === undefined ? '—' : fmt(n);
 function peak(s: ScenarioResult) {
   const value = Math.max(0, ...s.sick);
-  return { value, week: value > 0 ? s.sick.indexOf(value) + 1 : null };
+  const week = value > 0 ? s.sick.indexOf(value) + 1 : null;
+  return { value, week, rising: week !== null && week === s.sick.length && s.sick.length > 1 };
 }
 function Compare({title,a,b,detailA,detailB}: {title:string;a:number;b:number;detailA?:string;detailB?:string}) {
   const { styles, colors, scenarioColors } = useResultsTheme();
@@ -62,7 +63,7 @@ export default function SimulationResults({result,labelA,labelB}:Props) {
   const { styles, scenarioColors } = useResultsTheme();
   const a=result.scenario1,b=result.scenario2,pa=peak(a),pb=peak(b);
   const describe = (x:number,y:number,metric:string) => x===y?`Os cenários tiveram o mesmo ${metric}.`:`O cenário B apresentou ${metric} ${y<x?'menor':'maior'} que A.`;
-  const week = (p:ReturnType<typeof peak>) => p.week===null?'Sem infectados nas amostras':`Semana ${p.week}`;
+  const week = (p:ReturnType<typeof peak>) => p.week===null?'Sem infectados nas amostras':p.rising?`Semana ${p.week} — ainda subindo, pico não alcançado`:`Semana ${p.week}`;
   return <View style={styles.root}>
     <Text style={styles.title}>Resultados comparativos</Text>
     <View style={styles.legend}>{[{id:'A',label:labelA,color:scenarioColors.a},{id:'B',label:labelB,color:scenarioColors.b}].map(item=><View key={item.id} style={styles.legendItem}><View style={[styles.dot,{backgroundColor:item.color}]}/><Text style={styles.name}>{item.id} — {item.label}</Text></View>)}</View>

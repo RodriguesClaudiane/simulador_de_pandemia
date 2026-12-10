@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, StatusBar } from "react-native";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { router, useLocalSearchParams } from "expo-router";
 import SettingsPanel from "../components/SettingsPanel";
 import SpatialSimulation from "../components/SpatialSimulation";
 import SimulationResults from "../components/SimulationResults";
@@ -11,35 +11,56 @@ import AppButton from "../components/ui/AppButton";
 import type { Theme } from "../theme/theme";
 import { useTheme } from "../theme/ThemeProvider";
 import Header from "../components/Header";
-import type { RootStackParamList } from "../navigation/types";
-import { CITY_POPULATION, runSimulationLocal } from "../simulation/simulationEngine";
+import type { SimulationParams } from "./routeParams";
+import { CITY_POPULATION, MOBILITY_CONTACTS, runScenarioComparison } from "../simulation/simulationEngine";
 import type { City, SimulationResult } from "../simulation/simulationEngine";
 import { DISEASE_PROFILES } from "../simulation/diseaseProfiles";
 import type { DiseaseId } from "../simulation/diseaseProfiles";
 
-type Props = NativeStackScreenProps<RootStackParamList, "Simulation">;
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 
-export default function SimulationScreen({ navigation, route }: Props) {
+type ScenarioId = "A" | "B";
+type ScenarioConfig = {
+  vaccine: boolean; mask: boolean; distance: boolean; lockdown: boolean;
+  /** Transmissão relativa ao perfil da doença, em %. */
+  transmission: number;
+  coverage: number; efficacy: number; campaign: number; deathProtection: number;
+  intensity: number; maskEffect: number; distanceEffect: number; lockEffect: number;
+  startWeek: number; endWeek: number;
+};
+type NumericKey = { [K in keyof ScenarioConfig]: ScenarioConfig[K] extends number ? K : never }[keyof ScenarioConfig];
+// Coeficientes do simulador original: máscara 18% < distanciamento 30% < lockdown 60%.
+const DEFAULT_CONFIG: ScenarioConfig = {
+  vaccine:false, mask:false, distance:false, lockdown:false, transmission:100,
+  coverage:60, efficacy:75, campaign:4, deathProtection:90,
+  intensity:100, maskEffect:18, distanceEffect:30, lockEffect:60, startWeek:1, endWeek:52,
+};
+/** Mesmos parâmetros, nenhuma medida ativa. */
+const NONE = (c: ScenarioConfig): ScenarioConfig => ({ ...c, vaccine:false, mask:false, distance:false, lockdown:false });
+const sameConfig = (a: ScenarioConfig, b: ScenarioConfig) => {
+  const active = (c: ScenarioConfig) => [c.transmission, c.vaccine && [c.coverage,c.efficacy,c.campaign,c.deathProtection,c.startWeek],
+    (c.mask||c.distance||c.lockdown) && [c.intensity,c.startWeek,c.endWeek], c.mask && c.maskEffect, c.distance && c.distanceEffect, c.lockdown && c.lockEffect];
+  return JSON.stringify(active(a)) === JSON.stringify(active(b));
+};
+function describe(c: ScenarioConfig) {
+  const parts = [c.vaccine && `Vacina ${c.coverage}%`, c.mask && "Máscara", c.distance && "Distanciamento", c.lockdown && "Lockdown"].filter(Boolean) as string[];
+  let text = parts.length ? parts.join(" + ") : "Sem medidas";
+  if ((c.mask || c.distance || c.lockdown) && c.intensity < 100) text += ` (adesão ${c.intensity}%)`;
+  if (c.transmission !== 100) text += ` · transmissão ${c.transmission}%`;
+  return text;
+}
+
+export default function SimulationScreen() {
   const { theme, resolvedMode } = useTheme();
   const { colors } = theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { missionTitle, cityName, cityId, missionId, hypothesis } = route.params;
+  const params = useLocalSearchParams<SimulationParams>();
+  const text = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+  const [missionTitle, cityName, cityId, missionId, hypothesis] = [params.missionTitle, params.cityName, params.cityId, params.missionId, params.hypothesis].map(text);
   const [tab,setTab]=useState<"simulation"|"charts"|"results">("simulation");
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [disease, setDisease] = useState<DiseaseId>("covid");
-  const [seedText,setSeedText]=useState("12345");
-  const [coverage,setCoverage]=useState(80);
-  const [efficacy,setEfficacy]=useState(75);
-  const [campaign,setCampaign]=useState(4);
-  const [deathProtection,setDeathProtection]=useState(90);
-  const [intensity,setIntensity]=useState(100);
-  // Coeficientes do simulador original: máscara < distanciamento < lockdown.
-  const [maskEffect,setMaskEffect]=useState(18);
-  const [distanceEffect,setDistanceEffect]=useState(30);
-  const [lockEffect,setLockEffect]=useState(60);
-  const [startWeek,setStartWeek]=useState(1);
-  const [endWeek,setEndWeek]=useState(52);
+  const [seedText,setSeedText]=useState("");
   const [weeks, setWeeks] = useState(52);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -54,53 +75,66 @@ export default function SimulationScreen({ navigation, route }: Props) {
   const vaccination = missionId === "vacina";
   const masks = missionId === "mascara";
   const noAction = missionId === "sem-intervencao";
-  // Na missão 03 o cenário B recebe medidas configuráveis (como no original);
-  // sem isso A e B seriam idênticos e a hipótese não poderia ser testada.
-  const free = missionId === "livre" || noAction;
-  const [freeVaccine, setFreeVaccine] = useState(noAction);
-  const [freeMask, setFreeMask] = useState(noAction);
-  const [freeDistance, setFreeDistance] = useState(noAction);
-  const [freeLockdown, setFreeLockdown] = useState(noAction);
-  const noMeasures = free && !freeVaccine && !freeMask && !freeDistance && !freeLockdown;
-  const intervention = (enabled: boolean, efficacy: number) => ({ enabled, intensity: intensity/100, efficacy:efficacy/100, start: Math.min(startWeek,weeks), end: Math.min(Math.max(startWeek,endWeek),weeks) });
+  const custom = missionId === "livre";
+  // Missão 03: medidas configuráveis só no cenário B (A fica sem proteção, como no original).
+  // Missão 04: os dois cenários são montados pelo usuário.
+  const free = custom || noAction;
+  const [configs,setConfigs]=useState<Record<ScenarioId,ScenarioConfig>>(() => ({
+    A: { ...DEFAULT_CONFIG },
+    B: { ...DEFAULT_CONFIG, vaccine:noAction, mask:noAction, distance:noAction, lockdown:noAction, startWeek: vaccination ? 4 : 1 },
+  }));
+  const [editing,setEditing]=useState<ScenarioId>(custom ? "A" : "B");
+  const editId: ScenarioId = custom ? editing : "B";
+  const cfg = configs[editId];
+  const update = <K extends keyof ScenarioConfig>(key: K, value: ScenarioConfig[K]) => {
+    setConfigs(c => {
+      const next = { ...c[editId], [key]: value };
+      // A semana final nunca fica antes da inicial.
+      if (key === "startWeek" && next.endWeek < next.startWeek) next.endWeek = weeks;
+      return { ...c, [editId]: next };
+    });
+    setResult(null);
+  };
+  // Configuração efetiva de cada cenário conforme a missão.
+  const scenarios: Record<ScenarioId,ScenarioConfig> = vaccination ? { A: NONE(configs.B), B: { ...NONE(configs.B), vaccine:true } }
+    : masks ? { A: { ...NONE(configs.B), mask:true }, B: { ...NONE(configs.B), distance:true } }
+    : noAction ? { A: NONE(configs.B), B: configs.B }
+    : configs;
+  const hasMeasures = (c: ScenarioConfig) => c.vaccine || c.mask || c.distance || c.lockdown;
+  const iv = (c: ScenarioConfig, enabled: boolean, efficacy: number) => ({ enabled, intensity: c.intensity/100, efficacy:efficacy/100, start: Math.min(c.startWeek,weeks), end: Math.min(Math.max(c.startWeek,c.endWeek),weeks) });
+  const optionsFor = (c: ScenarioConfig) => ({
+    contagionFactor: c.transmission/100,
+    vaccination: { enabled: c.vaccine, percentage: c.coverage/100, week: Math.min(c.startWeek,weeks), efficacy:c.efficacy/100, campaignWeeks:c.campaign, deathProtection:c.deathProtection/100 },
+    masks: iv(c,c.mask,c.maskEffect), distancing: iv(c,c.distance,c.distanceEffect), lockdown: iv(c,c.lockdown,c.lockEffect),
+  });
   async function start() {
     if (busy.current || !validCity) return;
     busy.current = true; cancelled.current = false;
     setSettingsOpen(false); setTab("simulation"); setRunning(true); setProgress(0); setResult(null); setError("");
     try {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
-      if(!/^\d+$/.test(seedText)||Number(seedText)>4294967295) throw new Error("Semente inválida (0 a 4294967295)");
-      if(noMeasures) throw new Error("Ative ao menos uma medida para o cenário B em ⚙ Configurações. Sem medidas, A e B ficam idênticos.");
-      const base = { city, weeks, disease, seed:Number(seedText), contagionFactor: 1, shouldCancel: () => cancelled.current };
-      const update = (p: number) => { if (mounted.current) setProgress(p); };
-      let data: SimulationResult;
-      if (masks) {
-        // O motor compara sempre controle/intervenção. Para esta missão,
-        // executamos duas comparações e usamos os dois cenários com intervenção.
-        const started = performance.now();
-        const a = await runSimulationLocal({ ...base, masks: intervention(true,maskEffect), onProgress: (n,t) => update(n/t/2) });
-        const b = await runSimulationLocal({ ...base, distancing: intervention(true,distanceEffect), onProgress: (n,t) => update(0.5+n/t/2) });
-        data = { scenario1: a.scenario2, scenario2: b.scenario2, elapsedMs: performance.now()-started, seed:base.seed };
-      } else {
-        data = await runSimulationLocal({ ...base,
-          vaccination: { enabled: vaccination || (free && freeVaccine), percentage: coverage/100, week: Math.min(startWeek,weeks), efficacy:efficacy/100, campaignWeeks:campaign, deathProtection:deathProtection/100 },
-          masks: intervention(free && freeMask,maskEffect), distancing: intervention(free && freeDistance,distanceEffect), lockdown: intervention(free && freeLockdown,lockEffect),
-          onProgress: (n,t) => update(n/t),
-        });
-      }
+      const seedInput=seedText.trim();
+      if(seedInput!==""&&(!/^\d+$/.test(seedInput)||Number(seedInput)>4294967295)) throw new Error("Semente inválida (0 a 4294967295) — deixe vazio para sortear.");
+      if(noAction && !hasMeasures(configs.B)) throw new Error("Ative ao menos uma medida para o cenário B em ⚙ Configurações. Sem medidas, A e B ficam idênticos.");
+      if(custom && sameConfig(configs.A,configs.B)) throw new Error("Os cenários A e B estão iguais. Mude alguma medida ou parâmetro de um deles em ⚙ Configurações.");
+      const base = { city, weeks, disease, seed:seedInput===""?undefined:Number(seedInput), shouldCancel: () => cancelled.current, onProgress: (n:number,t:number) => { if (mounted.current) setProgress(n/t); } };
+      const data = await runScenarioComparison({ ...base, ...optionsFor(scenarios.A) }, { ...base, ...optionsFor(scenarios.B) });
       if (mounted.current && !cancelled.current) setResult(data);
     } catch (e) {
       if (mounted.current) setError(cancelled.current ? "Simulação cancelada." : e instanceof Error ? e.message : String(e));
     } finally { busy.current = false; if (mounted.current) setRunning(false); }
   }
-  function choices(label:string,value:number,values:number[],set:(n:number)=>void){return <View><Text style={styles.description}>{label}: {value}</Text><View style={[styles.choices,{flexWrap:"wrap"}]}>{values.map(n=><TouchableOpacity key={n} disabled={running} onPress={()=>{set(n);setResult(null);}} accessibilityRole="button" accessibilityState={{selected:n===value,disabled:running}} style={[styles.choice,n===value&&styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View></View>;}
-  const labelA = masks ? "Máscaras" : "Sem intervenção";
-  const labelB = masks ? "Distanciamento" : noAction ? "Com medidas de proteção" : "Com intervenção";
+  function choices<K extends NumericKey>(label:string,key:K,values:number[]){const value=cfg[key];return <View><Text style={styles.description}>{label}: {value}</Text><View style={[styles.choices,{flexWrap:"wrap"}]}>{values.map(n=><TouchableOpacity key={n} disabled={running} onPress={()=>update(key,n)} accessibilityRole="button" accessibilityState={{selected:n===value,disabled:running}} style={[styles.choice,n===value&&styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View></View>;}
+  const labelA = masks ? "Máscaras" : custom ? describe(configs.A) : "Sem intervenção";
+  const labelB = masks ? "Distanciamento" : custom ? describe(configs.B) : noAction ? "Com medidas de proteção" : "Com vacinação";
+  const scenarioPicker = custom && <View style={{marginBottom:12}}><Text style={styles.cardLabel}>CONFIGURANDO</Text><SegmentedControl options={[{label:"Cenário A",value:"A"},{label:"Cenário B",value:"B"}]} value={editing} onChange={setEditing}/></View>;
+  const showVaccine = vaccination || (free && cfg.vaccine);
+  const showMeasures = masks || (free && (cfg.mask || cfg.distance || cfg.lockdown));
   return <View style={styles.container}>
     <StatusBar barStyle={resolvedMode === "dark" ? "light-content" : "dark-content"} />
     <Header subtitle="LABORATÓRIO VIRTUAL" />
     <View style={styles.top}>
-      <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>navigation.goBack()}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)}><Text style={styles.link}>{"⚙ Configurações"}</Text></TouchableOpacity></View>
+      <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>router.canGoBack() ? router.back() : router.replace("/")}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)}><Text style={styles.link}>{"⚙ Configurações"}</Text></TouchableOpacity></View>
       <Text style={styles.title}>{missionTitle}</Text>
       <Text style={styles.description}>{cityName} · {validCity ? fmt(CITY_POPULATION[city]) : "Cidade inválida"} hab. · {weeks} semanas</Text>
       {<SegmentedControl options={[{label:"Simulação",value:"simulation"},{label:"Gráficos",value:"charts"},{label:"Resultados",value:"results"}]} value={tab} onChange={setTab}/>}
@@ -116,22 +150,27 @@ export default function SimulationScreen({ navigation, route }: Props) {
     </ScrollView>
     <SettingsPanel visible={settingsOpen} onClose={()=>setSettingsOpen(false)} basic={<>
     <View style={styles.card}><Text style={styles.cardLabel}>PERFIL EPIDEMIOLÓGICO</Text>{(Object.keys(DISEASE_PROFILES) as DiseaseId[]).map(id => <TouchableOpacity key={id} disabled={running} onPress={() => {setDisease(id);setResult(null);}} accessibilityRole="button" accessibilityState={{selected:disease===id,disabled:running}} style={[styles.choice,disease===id && styles.selected]}><Text style={styles.buttonText}>{DISEASE_PROFILES[id].name}</Text></TouchableOpacity>)}<Text style={styles.description}>Parâmetros educacionais ilustrativos, não calibrados.</Text></View>
-    <View style={styles.card}><Text style={styles.cardLabel}>DURAÇÃO (SEMANAS)</Text><View style={styles.choices}>{[2,10,26,52].map(n => <TouchableOpacity key={n} disabled={running} onPress={() => {setWeeks(n);setStartWeek(1);setEndWeek(n);setResult(null);}} accessibilityRole="button" accessibilityState={{selected:weeks===n,disabled:running}} style={[styles.choice, weeks===n && styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View>
-    <Text style={styles.description}>Transmissão por contato diário: {DISEASE_PROFILES[disease].transmissionPerContact * 100}%. {vaccination ? "Vacinação configurável." : masks ? "Máscaras versus distanciamento." : "Intervenções conforme a missão."}</Text>
-    {free && ([ ["Vacinação",freeVaccine,setFreeVaccine], ["Máscaras",freeMask,setFreeMask], ["Distanciamento",freeDistance,setFreeDistance], ["Lockdown",freeLockdown,setFreeLockdown] ] as const).map(([label,value,set]) => <TouchableOpacity key={label} disabled={running} accessibilityRole="button" accessibilityState={{selected:value,disabled:running}} style={[styles.choice,value&&styles.selected]} onPress={() => {set(!value);setResult(null);}}><Text style={styles.buttonText}>{value ? "✓ " : "○ "}{label}</Text></TouchableOpacity>)}
-    {free && <Text style={styles.description}>{noAction ? "Medidas aplicadas ao cenário B. O cenário A fica sempre sem proteção. " : ""}Parâmetros educacionais, não calibrados.</Text>}
+    <View style={styles.card}><Text style={styles.cardLabel}>DURAÇÃO (SEMANAS)</Text><View style={styles.choices}>{[2,10,26,52].map(n => <TouchableOpacity key={n} disabled={running} onPress={() => {setWeeks(n);setConfigs(c=>({A:{...c.A,startWeek:Math.min(c.A.startWeek,n),endWeek:n},B:{...c.B,startWeek:Math.min(c.B.startWeek,n),endWeek:n}}));setResult(null);}} accessibilityRole="button" accessibilityState={{selected:weeks===n,disabled:running}} style={[styles.choice, weeks===n && styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View>
+    <Text style={styles.description}>Cada doente encontra por dia 8 vizinhos e {MOBILITY_CONTACTS} pessoas aleatórias da cidade; chance de transmissão por encontro: {(DISEASE_PROFILES[disease].transmissionPerContact * 100).toLocaleString("pt-BR")}%. {vaccination ? "Vacinação configurável." : masks ? "Máscaras versus distanciamento." : "Intervenções conforme a missão."}</Text>
     </View>
+    {free && <View style={styles.card}><Text style={styles.cardLabel}>{custom ? "MEDIDAS POR CENÁRIO" : "MEDIDAS DO CENÁRIO B"}</Text>
+    {scenarioPicker}
+    {([ ["Vacinação","vaccine"], ["Máscaras","mask"], ["Distanciamento","distance"], ["Lockdown","lockdown"] ] as const).map(([label,key]) => <TouchableOpacity key={key} disabled={running} accessibilityRole="button" accessibilityState={{selected:cfg[key],disabled:running}} style={[styles.choice,cfg[key]&&styles.selected]} onPress={() => update(key,!cfg[key])}><Text style={styles.buttonText}>{cfg[key] ? "✓ " : "○ "}{label}</Text></TouchableOpacity>)}
+    {custom && <View style={{marginTop:12}}>{choices("Transmissão (% da doença escolhida)","transmission",[50,75,100,150,200])}</View>}
+    <Text style={styles.description}>{custom ? `Resumo — A: ${describe(configs.A)} · B: ${describe(configs.B)}. Parâmetros detalhados de cada cenário em Avançadas.` : "O cenário A fica sempre sem proteção."} Parâmetros educacionais, não calibrados.</Text>
+    </View>}
     </>} advanced={<>
     <View style={styles.card}><Text style={styles.cardLabel}>CONFIGURAÇÃO DO EXPERIMENTO</Text>
-    <Text style={styles.description}>Semente aleatória (mesma semente e parâmetros reproduzem o resultado)</Text>
-    <TextInput editable={!running} keyboardType="numeric" value={seedText} onChangeText={v=>{setSeedText(v);setResult(null);}} accessibilityLabel="Semente aleatória" style={styles.seedInput}/>
-    {(vaccination||masks||free)&&<>{choices("Semana inicial",startWeek,[1,2,4,10].filter(n=>n<=weeks),setStartWeek)}</>}
-    {(vaccination||(free&&freeVaccine))&&<>{choices("Cobertura (%)",coverage,[0,25,50,80,100],setCoverage)}{choices("Eficácia contra infecção (%)",efficacy,[25,50,75,90],setEfficacy)}{choices("Proteção contra óbito (%)",deathProtection,[0,50,75,90],setDeathProtection)}{choices("Campanha (semanas)",campaign,[1,2,4,8],setCampaign)}</>}
-    {(masks||(free&&(freeMask||freeDistance||freeLockdown)))&&<>{choices("Adesão/intensidade (%)",intensity,[25,50,75,100],setIntensity)}{choices("Semana final (limitada à duração)",Math.min(endWeek,weeks),[2,10,26,52].filter(n=>n<=weeks),setEndWeek)}</>}
-    {(masks||(free&&freeMask))&&choices("Eficácia das máscaras (%)",maskEffect,[18,25,50,75],setMaskEffect)}
-    {(masks||(free&&freeDistance))&&choices("Redução de contatos por distanciamento (%)",distanceEffect,[30,50,75,90],setDistanceEffect)}
-    {(free&&freeLockdown)&&choices("Redução de contatos por lockdown (%)",lockEffect,[60,80,100],setLockEffect)}
-    <Text style={styles.description}>Padrões do simulador original: máscara 18%, distanciamento 30%, lockdown 60%. Com eficácias iguais, máscara e distanciamento produzem o mesmo resultado. Proteção vacinal: 180 dias. Valores ilustrativos. Imunes na contagem representam recuperação, não cobertura vacinal.</Text></View>
+    <Text style={styles.description}>Semente aleatória: vazio sorteia uma nova a cada execução. Para repetir um resultado, digite a semente mostrada em Resultados.</Text>
+    <TextInput editable={!running} keyboardType="numeric" value={seedText} onChangeText={v=>{setSeedText(v);setResult(null);}} accessibilityLabel="Semente aleatória" placeholder="Vazio = sorteada a cada execução" placeholderTextColor={colors.muted} style={styles.seedInput}/>
+    {scenarioPicker}
+    {(vaccination||masks||(free&&hasMeasures(cfg)))&&choices("Semana inicial","startWeek",[1,2,4,10].filter(n=>n<=weeks))}
+    {showVaccine&&<>{choices("Cobertura (%)","coverage",[0,20,40,60,80,100])}{choices("Eficácia contra infecção (%)","efficacy",[25,50,75,90])}{choices("Proteção contra óbito (%)","deathProtection",[0,50,75,90])}{choices("Campanha (semanas)","campaign",[1,2,4,8])}</>}
+    {showMeasures&&<>{choices("Adesão/intensidade (%)","intensity",[25,50,75,100])}{choices("Semana final (limitada à duração)","endWeek",[...new Set([2,10,26,52,weeks])].filter(n=>n<=weeks&&n>=cfg.startWeek))}</>}
+    {(masks||(free&&cfg.mask))&&choices("Eficácia das máscaras (%)","maskEffect",[18,25,50,75])}
+    {(masks||(free&&cfg.distance))&&choices("Redução de contatos por distanciamento (%)","distanceEffect",[30,50,75,90])}
+    {(free&&cfg.lockdown)&&choices("Redução de contatos por lockdown (%)","lockEffect",[60,80,100])}
+    <Text style={styles.description}>Padrões do simulador original: máscara 18%, distanciamento 30%, lockdown 60%. Com eficácias iguais, máscara e distanciamento produzem o mesmo resultado. Proteção vacinal: 365 dias. Valores ilustrativos. Imunes na contagem representam recuperação, não cobertura vacinal.</Text></View>
     </>}/>
     <SafeAreaView edges={["bottom"]} style={styles.bottom}>
       {!!error && <Text accessibilityRole="alert" style={{color:colors.danger}}>{error}</Text>}

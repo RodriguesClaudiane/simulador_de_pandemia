@@ -9,7 +9,7 @@ export interface AppTextProps extends TextProps {
   tone?: keyof typeof colors;
 }
 
-export function AppText({
+function AppText({
   variant = 'body',
   tone = 'text',
   style,

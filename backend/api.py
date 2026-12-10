@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 import math
 import sys, os
 
@@ -32,25 +32,36 @@ MASKS_REDUCTION       = 0.18   # redução na transmissão por uso de máscara
 DISTANCING_REDUCTION  = 0.30   # redução de contato por distanciamento social
 LOCKDOWN_REDUCTION     = 0.60  # redução de contato por lockdown rígido
 
+
+
 class SimulationRequest(BaseModel):
     city: str = "igarassu"
-    weeks: int = 52
-    contagion_factor: float = 0.5
+    weeks: int = Field(52, ge=1, le=520)
+    contagion_factor: float = Field(0.5, ge=0.0, le=1.0)
     vaccination: bool = False
-    vaccination_pct: float = 0.80
-    vaccination_week: int = 1   # semana em que a campanha COMEÇA
+    vaccination_pct: float = Field(0.80, ge=0.0, le=1.0)
+    vaccination_week: int = Field(1, ge=1, le=520)   # semana em que a campanha COMEÇA
     masks: bool = False
-    masks_adherence: float = 0.0
-    masks_start: int = 1
-    masks_end: int = 52
+    masks_adherence: float = Field(0.0, ge=0.0, le=1.0)
+    masks_start: int = Field(1, ge=1, le=520)
+    masks_end: int = Field(52, ge=1, le=520)
     distancing: bool = False
-    distancing_intensity: float = 0.0
-    distancing_start: int = 1
-    distancing_end: int = 52
+    distancing_intensity: float = Field(0.0, ge=0.0, le=1.0)
+    distancing_start: int = Field(1, ge=1, le=520)
+    distancing_end: int = Field(52, ge=1, le=520)
     lockdown: bool = False
-    lockdown_intensity: float = 0.0
-    lockdown_start: int = 1
-    lockdown_end: int = 52
+    lockdown_intensity: float = Field(0.0, ge=0.0, le=1.0)
+    lockdown_start: int = Field(1, ge=1, le=520)
+    lockdown_end: int = Field(52, ge=1, le=520)
+
+    @model_validator(mode="after")
+    def check_periods(self):
+        if self.city not in CITY_POPULATION:
+            raise ValueError(f"cidade desconhecida: {self.city}")
+        for name in ("masks", "distancing", "lockdown"):
+            if getattr(self, f"{name}_end") < getattr(self, f"{name}_start"):
+                raise ValueError(f"{name}_end deve ser maior ou igual a {name}_start")
+        return self
 
 class ScenarioResult(BaseModel):
     healthy: list[int]

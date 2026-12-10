@@ -64,7 +64,7 @@ export default function SimulationCharts({result,labelA,labelB}:{result:Simulati
   const a=result.scenario1,b=result.scenario2,s=selected==='a'?a:b;
   const series:Series[]=mode==='compare'?[{label:`A — ${labelA}`,values:a[metric],color:scenarioColors.a},{label:`B — ${labelB}`,values:b[metric],color:scenarioColors.b,dashed:true}]:states.filter(t=>visible.includes(t.key)).map(t=>({label:t.label,values:s[t.key],color:epidemiologyColors[t.tone]}));
   const peak=(values:number[])=>values.length?Math.max(...values):0;
-  const peakText=(values:number[])=>values.length?`${fmt(peak(values))} · semana ${values.indexOf(peak(values))+1}`:'—';
+  const peakText=(values:number[])=>{if(!values.length) return '—'; if(peak(values)===0) return 'Sem infectados nas amostras'; const w=values.indexOf(peak(values))+1; return `${fmt(peak(values))} · semana ${w}${w===values.length&&w>1?' (ainda subindo)':''}`;};
   return <View style={styles.container}>
     <Text style={styles.title}>Análise epidemiológica</Text>
     <View style={styles.row}><Choice label="Comparação A/B" active={mode==='compare'} onPress={()=>setMode('compare')}/><Choice label="Estados SEIRD" active={mode==='states'} onPress={()=>setMode('states')}/></View>

@@ -9,7 +9,7 @@ export interface AppButtonProps extends Omit<PressableProps, 'children'> {
   variant?: 'primary' | 'secondary';
   loading?: boolean;
 }
-export function AppButton({ label, variant = 'primary', loading = false, disabled = false, style, accessibilityState, ...props }: AppButtonProps) {
+function AppButton({ label, variant = 'primary', loading = false, disabled = false, style, accessibilityState, ...props }: AppButtonProps) {
   const { theme: { colors } } = useTheme();
   const blocked = disabled || loading;
   const primary = variant === 'primary';

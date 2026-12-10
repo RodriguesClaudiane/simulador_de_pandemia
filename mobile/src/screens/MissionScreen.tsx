@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Alert, ScrollView, StatusBar, StyleSheet, TextInput, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { RootStackParamList } from '../navigation/types';
+import { router } from 'expo-router';
+import type { SimulationParams } from './routeParams';
 import Header from '../components/Header';
 import AppButton from '../components/ui/AppButton';
 import AppCard from '../components/ui/AppCard';
@@ -10,7 +10,6 @@ import AppText from '../components/ui/AppText';
 import SectionHeader from '../components/ui/SectionHeader';
 import type { Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeProvider';
-type Props = NativeStackScreenProps<RootStackParamList, 'Mission'>;
 const missions = [
   {
     id: "vacina",
@@ -62,7 +61,7 @@ const cities = [
   { id: "aracoiaba", name: "Araçoiaba", population: "19.243 hab." },
 ] as const;
 
-export default function MissionScreen({ navigation }: Props) {
+export default function MissionScreen() {
   const { theme, resolvedMode } = useTheme();
   const { colors } = theme;
   const styles = React.useMemo(() => createStyles(theme), [theme]);
@@ -90,7 +89,7 @@ export default function MissionScreen({ navigation }: Props) {
     return;
   }
 
-  navigation.navigate("Simulation", {
+  router.push({ pathname: "/simulation", params: {
     missionId: mission.id,
     missionTitle: mission.title,
     cityId: city.id,
@@ -99,7 +98,7 @@ export default function MissionScreen({ navigation }: Props) {
       selectedMission === "livre"
         ? customHypothesis.trim()
         : mission.hypothesis,
-  });
+  } satisfies SimulationParams });
 }
 
   return (

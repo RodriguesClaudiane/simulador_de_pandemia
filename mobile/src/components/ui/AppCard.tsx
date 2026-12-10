@@ -8,7 +8,7 @@ export interface AppCardProps extends ViewProps {
   selected?: boolean;
 }
 
-export function AppCard({
+function AppCard({
   selected = false,
   style,
   ...props
