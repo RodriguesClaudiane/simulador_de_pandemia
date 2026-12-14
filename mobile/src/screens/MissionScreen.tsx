@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, ScrollView, StatusBar, StyleSheet, TextInput, Pressable, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Alert, KeyboardAvoidingView, ScrollView, StatusBar, StyleSheet, TextInput, Pressable, View, type ScrollViewInstance, type TextInputInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import type { SimulationParams } from './routeParams';
@@ -8,6 +8,7 @@ import AppButton from '../components/ui/AppButton';
 import AppCard from '../components/ui/AppCard';
 import AppText from '../components/ui/AppText';
 import SectionHeader from '../components/ui/SectionHeader';
+import { useScrollToFocusedInput } from '../components/ui/useScrollToFocusedInput';
 import type { Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeProvider';
 import { CITY_POPULATION, MAX_POPULATION, MIN_POPULATION, isValidPopulation } from '../simulation/simulationEngine';
@@ -73,6 +74,9 @@ export default function MissionScreen() {
   const { theme, resolvedMode } = useTheme();
   const { colors } = theme;
   const styles = React.useMemo(() => createStyles(theme), [theme]);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const populationRef = useRef<TextInputInstance>(null);
+  const onInputFocus = useScrollToFocusedInput(scrollRef);
   const [selectedMission, setSelectedMission] = useState("vacina");
   const [selectedCity, setSelectedCity] = useState("igarassu");
   const [customHypothesis, setCustomHypothesis] = useState("");
@@ -129,7 +133,8 @@ export default function MissionScreen() {
     <View style={styles.container}>
       <StatusBar barStyle={resolvedMode === 'dark' ? 'light-content' : 'dark-content'} />
       <Header />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView behavior="padding" style={styles.scroll}>
+      <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <SectionHeader eyebrow="LABORATÓRIO VIRTUAL" title="Escolha seu desafio" description="Explore como diferentes medidas afetam a propagação de doenças." />
         <SectionHeader eyebrow="01 · MISSÃO" title="O que você quer investigar?" />
         <View style={styles.stack}>
@@ -150,7 +155,7 @@ export default function MissionScreen() {
           <AppText>{mission.body}</AppText>
           <View style={styles.hypothesis}>
             <AppText variant="caption" tone="accent">HIPÓTESE CIENTÍFICA</AppText>
-            {selectedMission === 'livre' ? <TextInput accessibilityLabel="Sua hipótese científica" multiline style={styles.input} placeholder="O que você acha que vai acontecer?" placeholderTextColor={colors.muted} value={customHypothesis} onChangeText={setCustomHypothesis} /> : <AppText>{mission.hypothesis}</AppText>}
+            {selectedMission === 'livre' ? <TextInput accessibilityLabel="Sua hipótese científica" multiline style={styles.input} placeholder="O que você acha que vai acontecer?" placeholderTextColor={colors.muted} value={customHypothesis} onChangeText={setCustomHypothesis} onFocus={onInputFocus} /> : <AppText>{mission.hypothesis}</AppText>}
           </View>
         </AppCard>
         <SectionHeader eyebrow="03 · MUNICÍPIO" title="Onde vamos simular?" description="População utilizada no modelo." />
@@ -174,9 +179,9 @@ export default function MissionScreen() {
         {isCustom && <AppCard style={styles.stack}>
           <AppText variant="caption" tone="accent">SUA CIDADE</AppText>
           <AppText variant="caption" tone="muted">Nome da cidade</AppText>
-          <TextInput accessibilityLabel="Nome da cidade fictícia" style={styles.field} placeholder="Ex.: Vila Esperança" placeholderTextColor={colors.muted} value={customName} onChangeText={setCustomName} maxLength={NAME_MAX_LENGTH} autoCapitalize="words" returnKeyType="next" />
+          <TextInput accessibilityLabel="Nome da cidade fictícia" style={styles.field} placeholder="Ex.: Vila Esperança" placeholderTextColor={colors.muted} value={customName} onChangeText={setCustomName} maxLength={NAME_MAX_LENGTH} autoCapitalize="words" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => populationRef.current?.focus()} onFocus={onInputFocus} />
           <AppText variant="caption" tone="muted">Número de habitantes ({fmt(MIN_POPULATION)} a {fmt(MAX_POPULATION)})</AppText>
-          <TextInput accessibilityLabel="Número de habitantes da cidade fictícia" style={styles.field} placeholder="Ex.: 50000" placeholderTextColor={colors.muted} value={customPopulation} onChangeText={setCustomPopulation} keyboardType="number-pad" maxLength={9} />
+          <TextInput ref={populationRef} onFocus={onInputFocus} accessibilityLabel="Número de habitantes da cidade fictícia" style={styles.field} placeholder="Ex.: 50000" placeholderTextColor={colors.muted} value={customPopulation} onChangeText={setCustomPopulation} keyboardType="number-pad" maxLength={9} />
           {customPopulation.trim() !== '' && !isValidPopulation(city.population)
             ? <AppText variant="caption" tone="danger" accessibilityLiveRegion="polite">Digite um número inteiro entre {fmt(MIN_POPULATION)} e {fmt(MAX_POPULATION)}.</AppText>
             : <AppText variant="caption" tone="muted">Cada habitante vira um quadrado na grade. Cidades maiores levam mais tempo para simular.</AppText>}
@@ -187,6 +192,7 @@ export default function MissionScreen() {
         <AppText variant="caption" tone="muted">{mission.badge} · {city.name}</AppText>
         <AppButton label="Começar simulação →" onPress={startSimulation} />
       </SafeAreaView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
