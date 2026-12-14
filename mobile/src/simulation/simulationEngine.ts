@@ -2,9 +2,13 @@ import { DISEASE_PROFILES } from './diseaseProfiles';
 import type { DiseaseProfile, DiseaseId } from './diseaseProfiles';
 export type City = 'igarassu' | 'goiana' | 'itapissuma' | 'itamaraca' | 'aracoiaba';
 export const CITY_POPULATION: Record<City, number> = {igarassu:115196, goiana:81055, itapissuma:27749, itamaraca:24540, aracoiaba:19243};
+/** Limites para populações fictícias: o máximo (~2× Igarassu) mantém tempo e memória viáveis no celular. */
+export const MIN_POPULATION=100, MAX_POPULATION=200000;
+export const isValidPopulation=(n:number)=>Number.isInteger(n)&&n>=MIN_POPULATION&&n<=MAX_POPULATION;
 export interface Intervention { enabled:boolean; intensity:number; start:number; end:number; efficacy?:number }
 export interface SimulationOptions {
-  city:City; weeks:number; disease?:DiseaseId | DiseaseProfile;
+  /** Número de habitantes (cidade real ou fictícia). */
+  population:number; weeks:number; disease?:DiseaseId | DiseaseProfile;
   /** Relative transmission multiplier (0–5); 1 uses the profile unchanged. */
   contagionFactor?:number;
   /** Daily contacts of each infected person with random residents anywhere in the city (bus, work, school). */
@@ -45,7 +49,7 @@ function unit(key:number,event:number):number {
   return ((x^(x>>>16))>>>0)/4294967296;
 }
 function validate(o:SimulationOptions,p:DiseaseProfile) {
-  if (!Object.prototype.hasOwnProperty.call(CITY_POPULATION,o.city)) throw new Error('Cidade inválida');
+  if (!isValidPopulation(o.population)) throw new Error(`População inválida (${MIN_POPULATION.toLocaleString('pt-BR')} a ${MAX_POPULATION.toLocaleString('pt-BR')} habitantes)`);
   if (!Number.isInteger(o.weeks)||o.weeks<1||o.weeks>520) throw new Error('Duração inválida');
   for(const v of [p.incubationDays,p.infectiousDays,p.immunityDays]) if(!Number.isFinite(v)||v<1) throw new Error('Duração epidemiológica inválida');
   for(const v of [p.fatalityRisk,p.transmissionPerContact]) if(!Number.isFinite(v)||v<0||v>1) throw new Error('Probabilidade inválida');
@@ -60,7 +64,7 @@ function validate(o:SimulationOptions,p:DiseaseProfile) {
   if(v && (!Number.isFinite(v.percentage)||v.percentage<0||v.percentage>1||!Number.isInteger(v.week)||v.week<1)) throw new Error('Vacinação inválida');
 }
 async function simulate(o:SimulationOptions,p:DiseaseProfile,enabled:boolean,base:number,seed:number):Promise<ScenarioResult>{
-  const n=CITY_POPULATION[o.city], width=Math.ceil(Math.sqrt(n));
+  const n=o.population, width=Math.ceil(Math.sqrt(n));
   const mobility=o.mobilityContacts??MOBILITY_CONTACTS;
   let current=new Uint8Array(n), next=new Uint8Array(n);
   // Small central cluster: a single index case dies out by chance in ~1 of 5 seeds.
@@ -174,13 +178,14 @@ export async function runSimulationLocal(o:SimulationOptions):Promise<Simulation
 }
 /**
  * Runs two independently configured scenarios (both with their measures
- * active) on the same city, duration and seed, so the grids line up and the
+ * active) on the same population, duration and seed, so the grids line up and the
  * random draws are shared. Progress, cancellation and the seed come from `a`.
  */
 export async function runScenarioComparison(a:SimulationOptions,b:SimulationOptions):Promise<SimulationResult>{
-  if(a.city!==b.city||a.weeks!==b.weeks) throw new Error('Cenários devem usar a mesma cidade e duração');
   const profile=(x:SimulationOptions)=>{const d=x.disease??'covid'; const p=typeof d==='string'?DISEASE_PROFILES[d]:d; if(!p) throw new Error('Perfil inválido'); validate(x,p); return p;};
   const pa=profile(a), pb=profile(b);
+  // Depois de validar cada cenário (NaN nunca é igual a si mesmo).
+  if(a.population!==b.population||a.weeks!==b.weeks) throw new Error('Cenários devem usar a mesma população e duração');
   const start=performance.now();
   const seed=a.seed??Math.floor(Math.random()*4294967296);
   const scenario1=await simulate(a,pa,true,0,seed);

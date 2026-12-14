@@ -200,7 +200,29 @@ O Expo Router usa o mesmo native-stack do React Navigation, então o desempenho 
 
 ---
 
-## 6. Arquivos alterados
+## 6. Nova funcionalidade: cidade fictícia (10/12/2026)
+
+Na escolha de município, há agora a opção **"Cidade fictícia"**. O usuário define o **nome** (até 40 caracteres) e o **número de habitantes** (de 100 a 200.000).
+
+- **Motor (`simulationEngine.ts`):** recebe `population` (número) em vez do identificador da cidade.
+  - Limites em `MIN_POPULATION` e `MAX_POPULATION`, com validação em `isValidPopulation`.
+  - O máximo (~2× Igarassu) mantém o tempo de cálculo e a memória do celular sob controle.
+  - A validação de cada cenário agora vem antes da comparação de população, para dar a mensagem certa quando o valor é inválido.
+- **Tela de missões (`MissionScreen.tsx`):**
+  - novo cartão na grade de cidades, com campos de nome e habitantes;
+  - aceita "50000", "50.000" ou "50 000";
+  - mostra erro na hora quando o número sai do intervalo e bloqueia o início sem nome ou com número inválido.
+- **Rota `/simulation`:** novo parâmetro `population`. As cidades reais continuam usando a população oficial.
+
+Verificação:
+- motor testado com 100, 101 (última linha da grade incompleta), 5.000 e 200.000 habitantes; a soma dos estados confere com a população em todos;
+- 200 mil habitantes levam 0,68 s com JIT;
+- valores inválidos (99, 200.001, 1,5, NaN) são recusados;
+- typecheck, lint e bundle Android sem erros.
+
+---
+
+## 7. Arquivos alterados
 
 ```
 backend/api.py                               validação de entrada
@@ -219,7 +241,8 @@ mobile/src/components/gridPaths.ts           novo (renderização otimizada da g
 mobile/src/components/SpatialSimulation.tsx  usa gridPaths; contagens das séries; correções de lint
 mobile/src/components/SimulationCharts.tsx   texto do pico sem infectados
 mobile/src/components/ui/*.tsx               só export default
-mobile/src/screens/MissionScreen.tsx         navegação com Expo Router
-mobile/src/screens/SimulationScreen.tsx      Expo Router; semana final ≥ inicial; rótulo; semente aleatória
+mobile/src/screens/MissionScreen.tsx         navegação com Expo Router; opção de cidade fictícia
+mobile/src/screens/SimulationScreen.tsx      Expo Router; semana final ≥ inicial; rótulo; semente aleatória; população da rota
+mobile/src/screens/routeParams.ts            parâmetro population (cidade fictícia)
 LOG_REVISAO.md                               este arquivo
 ```

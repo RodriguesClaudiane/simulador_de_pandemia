@@ -12,8 +12,8 @@ import type { Theme } from "../theme/theme";
 import { useTheme } from "../theme/ThemeProvider";
 import Header from "../components/Header";
 import type { SimulationParams } from "./routeParams";
-import { CITY_POPULATION, MOBILITY_CONTACTS, runScenarioComparison } from "../simulation/simulationEngine";
-import type { City, SimulationResult } from "../simulation/simulationEngine";
+import { CITY_POPULATION, MOBILITY_CONTACTS, isValidPopulation, runScenarioComparison } from "../simulation/simulationEngine";
+import type { SimulationResult } from "../simulation/simulationEngine";
 import { DISEASE_PROFILES } from "../simulation/diseaseProfiles";
 import type { DiseaseId } from "../simulation/diseaseProfiles";
 
@@ -56,7 +56,7 @@ export default function SimulationScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const params = useLocalSearchParams<SimulationParams>();
   const text = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-  const [missionTitle, cityName, cityId, missionId, hypothesis] = [params.missionTitle, params.cityName, params.cityId, params.missionId, params.hypothesis].map(text);
+  const [missionTitle, cityName, cityId, missionId, hypothesis, populationText] = [params.missionTitle, params.cityName, params.cityId, params.missionId, params.hypothesis, params.population].map(text);
   const [tab,setTab]=useState<"simulation"|"charts"|"results">("simulation");
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [disease, setDisease] = useState<DiseaseId>("covid");
@@ -70,8 +70,11 @@ export default function SimulationScreen() {
   const cancelled = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; cancelled.current = true; }; }, []);
-  const validCity = Object.prototype.hasOwnProperty.call(CITY_POPULATION, cityId);
-  const city = cityId as City;
+  // Cidades reais usam a população oficial; a fictícia usa o número digitado na tela de missões.
+  const population = Object.prototype.hasOwnProperty.call(CITY_POPULATION, cityId)
+    ? CITY_POPULATION[cityId as keyof typeof CITY_POPULATION]
+    : Number(populationText);
+  const validCity = isValidPopulation(population);
   const vaccination = missionId === "vacina";
   const masks = missionId === "mascara";
   const noAction = missionId === "sem-intervencao";
@@ -117,7 +120,7 @@ export default function SimulationScreen() {
       if(seedInput!==""&&(!/^\d+$/.test(seedInput)||Number(seedInput)>4294967295)) throw new Error("Semente inválida (0 a 4294967295) — deixe vazio para sortear.");
       if(noAction && !hasMeasures(configs.B)) throw new Error("Ative ao menos uma medida para o cenário B em ⚙ Configurações. Sem medidas, A e B ficam idênticos.");
       if(custom && sameConfig(configs.A,configs.B)) throw new Error("Os cenários A e B estão iguais. Mude alguma medida ou parâmetro de um deles em ⚙ Configurações.");
-      const base = { city, weeks, disease, seed:seedInput===""?undefined:Number(seedInput), shouldCancel: () => cancelled.current, onProgress: (n:number,t:number) => { if (mounted.current) setProgress(n/t); } };
+      const base = { population, weeks, disease, seed:seedInput===""?undefined:Number(seedInput), shouldCancel: () => cancelled.current, onProgress: (n:number,t:number) => { if (mounted.current) setProgress(n/t); } };
       const data = await runScenarioComparison({ ...base, ...optionsFor(scenarios.A) }, { ...base, ...optionsFor(scenarios.B) });
       if (mounted.current && !cancelled.current) setResult(data);
     } catch (e) {
@@ -136,7 +139,7 @@ export default function SimulationScreen() {
     <View style={styles.top}>
       <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>router.canGoBack() ? router.back() : router.replace("/")}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)}><Text style={styles.link}>{"⚙ Configurações"}</Text></TouchableOpacity></View>
       <Text style={styles.title}>{missionTitle}</Text>
-      <Text style={styles.description}>{cityName} · {validCity ? fmt(CITY_POPULATION[city]) : "Cidade inválida"} hab. · {weeks} semanas</Text>
+      <Text style={styles.description}>{cityName} · {validCity ? `${fmt(population)} hab.` : "População inválida"} · {weeks} semanas</Text>
       {<SegmentedControl options={[{label:"Simulação",value:"simulation"},{label:"Gráficos",value:"charts"},{label:"Resultados",value:"results"}]} value={tab} onChange={setTab}/>}
     </View>
     <ScrollView key={tab} style={{flex:1}} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

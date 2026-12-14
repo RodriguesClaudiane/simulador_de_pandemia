@@ -4,5 +4,7 @@ export type SimulationParams = {
   missionTitle: string;
   cityId: string;
   cityName: string;
+  /** Número de habitantes; para a cidade fictícia vem do que o usuário digitou. */
+  population: string;
   hypothesis: string;
 };

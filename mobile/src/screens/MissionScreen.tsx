@@ -10,6 +10,8 @@ import AppText from '../components/ui/AppText';
 import SectionHeader from '../components/ui/SectionHeader';
 import type { Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeProvider';
+import { CITY_POPULATION, MAX_POPULATION, MIN_POPULATION, isValidPopulation } from '../simulation/simulationEngine';
+import type { City } from '../simulation/simulationEngine';
 const missions = [
   {
     id: "vacina",
@@ -53,13 +55,19 @@ const missions = [
   },
 ] as const;
 
-const cities = [
-  { id: "igarassu", name: "Igarassu", population: "115.196 hab." },
-  { id: "goiana", name: "Goiana", population: "81.055 hab." },
-  { id: "itapissuma", name: "Itapissuma", population: "27.749 hab." },
-  { id: "itamaraca", name: "Itamaracá", population: "24.540 hab." },
-  { id: "aracoiaba", name: "Araçoiaba", population: "19.243 hab." },
-] as const;
+const fmt = (n: number) => n.toLocaleString('pt-BR');
+const cities: { id: City; name: string }[] = [
+  { id: "igarassu", name: "Igarassu" },
+  { id: "goiana", name: "Goiana" },
+  { id: "itapissuma", name: "Itapissuma" },
+  { id: "itamaraca", name: "Itamaracá" },
+  { id: "aracoiaba", name: "Araçoiaba" },
+];
+/** Identificador da opção em que o usuário define nome e habitantes. */
+export const CUSTOM_CITY_ID = "ficticia";
+const NAME_MAX_LENGTH = 40;
+/** Aceita "50000", "50.000" ou "50 000". */
+const parsePopulation = (text: string) => { const digits = text.replace(/[.\s]/g, ''); return /^\d+$/.test(digits) ? Number(digits) : NaN; };
 
 export default function MissionScreen() {
   const { theme, resolvedMode } = useTheme();
@@ -68,14 +76,18 @@ export default function MissionScreen() {
   const [selectedMission, setSelectedMission] = useState("vacina");
   const [selectedCity, setSelectedCity] = useState("igarassu");
   const [customHypothesis, setCustomHypothesis] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customPopulation, setCustomPopulation] = useState("");
+  const isCustom = selectedCity === CUSTOM_CITY_ID;
 
   const mission = missions.find(
     (item) => item.id === selectedMission
   )!;
 
-  const city = cities.find(
-    (item) => item.id === selectedCity
-  )!;
+  const presetCity = cities.find((item) => item.id === selectedCity);
+  const city = isCustom
+    ? { id: CUSTOM_CITY_ID, name: customName.trim() || "Cidade fictícia", population: parsePopulation(customPopulation) }
+    : { id: presetCity!.id, name: presetCity!.name, population: CITY_POPULATION[presetCity!.id] };
 
   function startSimulation() {
   if (
@@ -88,12 +100,24 @@ export default function MissionScreen() {
     );
     return;
   }
+  if (isCustom && !customName.trim()) {
+    Alert.alert("Nome necessário", "Dê um nome para a sua cidade fictícia.");
+    return;
+  }
+  if (isCustom && !isValidPopulation(city.population)) {
+    Alert.alert(
+      "Número de habitantes inválido",
+      `Digite um número inteiro entre ${fmt(MIN_POPULATION)} e ${fmt(MAX_POPULATION)}.`
+    );
+    return;
+  }
 
   router.push({ pathname: "/simulation", params: {
     missionId: mission.id,
     missionTitle: mission.title,
     cityId: city.id,
     cityName: city.name,
+    population: String(city.population),
     hypothesis:
       selectedMission === "livre"
         ? customHypothesis.trim()
@@ -136,11 +160,27 @@ export default function MissionScreen() {
             return <Pressable key={item.id} style={styles.city} accessibilityRole="button" accessibilityState={{selected}} onPress={() => setSelectedCity(item.id)}>
               <AppCard selected={selected} style={[styles.cityCard, { borderColor: selected ? colors.accent : colors.controlBorder }]}>
                 <AppText variant="button" tone={selected?'accent':'text'}>{item.name}{selected?' ✓':''}</AppText>
-                <AppText variant="caption" tone="muted">{item.population}</AppText>
+                <AppText variant="caption" tone="muted">{fmt(CITY_POPULATION[item.id])} hab.</AppText>
               </AppCard>
             </Pressable>;
           })}
+          <Pressable style={styles.city} accessibilityRole="button" accessibilityLabel="Cidade fictícia: escolher nome e habitantes" accessibilityState={{selected:isCustom}} onPress={() => setSelectedCity(CUSTOM_CITY_ID)}>
+            <AppCard selected={isCustom} style={[styles.cityCard, { borderColor: isCustom ? colors.accent : colors.controlBorder }]}>
+              <AppText variant="button" tone={isCustom?'accent':'text'}>Cidade fictícia{isCustom?' ✓':''}</AppText>
+              <AppText variant="caption" tone="muted">Você escolhe</AppText>
+            </AppCard>
+          </Pressable>
         </View>
+        {isCustom && <AppCard style={styles.stack}>
+          <AppText variant="caption" tone="accent">SUA CIDADE</AppText>
+          <AppText variant="caption" tone="muted">Nome da cidade</AppText>
+          <TextInput accessibilityLabel="Nome da cidade fictícia" style={styles.field} placeholder="Ex.: Vila Esperança" placeholderTextColor={colors.muted} value={customName} onChangeText={setCustomName} maxLength={NAME_MAX_LENGTH} autoCapitalize="words" returnKeyType="next" />
+          <AppText variant="caption" tone="muted">Número de habitantes ({fmt(MIN_POPULATION)} a {fmt(MAX_POPULATION)})</AppText>
+          <TextInput accessibilityLabel="Número de habitantes da cidade fictícia" style={styles.field} placeholder="Ex.: 50000" placeholderTextColor={colors.muted} value={customPopulation} onChangeText={setCustomPopulation} keyboardType="number-pad" maxLength={9} />
+          {customPopulation.trim() !== '' && !isValidPopulation(city.population)
+            ? <AppText variant="caption" tone="danger" accessibilityLiveRegion="polite">Digite um número inteiro entre {fmt(MIN_POPULATION)} e {fmt(MAX_POPULATION)}.</AppText>
+            : <AppText variant="caption" tone="muted">Cada habitante vira um quadrado na grade. Cidades maiores levam mais tempo para simular.</AppText>}
+        </AppCard>}
         <AppText variant="caption" tone="muted">Modelo educacional. Os resultados não são previsões epidemiológicas reais.</AppText>
       </ScrollView>
       <SafeAreaView edges={['bottom']} style={styles.footer}>
@@ -158,6 +198,7 @@ function createStyles({ colors, spacing, radius, layout }: Theme) {
   stack:{gap:spacing.sm}, mission:{gap:spacing.xs},
   row:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:spacing.sm},
   hypothesis:{backgroundColor:colors.selectedSurface,borderRadius:radius.md,padding:spacing.md,gap:spacing.sm},
+  field:{backgroundColor:colors.surface,color:colors.text,fontSize:14,minHeight:layout.minTouchTarget,borderWidth:1,borderColor:colors.controlBorder,borderRadius:radius.sm,paddingHorizontal:spacing.sm},
   input:{backgroundColor:colors.surface,color:colors.text,fontSize:14,minHeight:96,textAlignVertical:'top',borderWidth:1,borderColor:colors.controlBorder,borderRadius:radius.sm,padding:spacing.sm},
   grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:spacing.sm},
   city:{width:'48.5%'},cityCard:{minHeight:76,padding:spacing.md,justifyContent:'center',gap:spacing.xs},
