@@ -4,6 +4,8 @@ export type City = 'igarassu' | 'goiana' | 'itapissuma' | 'itamaraca' | 'aracoia
 export const CITY_POPULATION: Record<City, number> = {igarassu:115196, goiana:81055, itapissuma:27749, itamaraca:24540, aracoiaba:19243};
 /** Limites para populações fictícias: o máximo (~2× Igarassu) mantém tempo e memória viáveis no celular. */
 export const MIN_POPULATION=100, MAX_POPULATION=200000;
+/** Duração máxima da simulação: 1 ano. */
+export const MAX_WEEKS=52;
 export const isValidPopulation=(n:number)=>Number.isInteger(n)&&n>=MIN_POPULATION&&n<=MAX_POPULATION;
 export interface Intervention { enabled:boolean; intensity:number; start:number; end:number; efficacy?:number }
 export interface SimulationOptions {
@@ -50,7 +52,7 @@ function unit(key:number,event:number):number {
 }
 function validate(o:SimulationOptions,p:DiseaseProfile) {
   if (!isValidPopulation(o.population)) throw new Error(`População inválida (${MIN_POPULATION.toLocaleString('pt-BR')} a ${MAX_POPULATION.toLocaleString('pt-BR')} habitantes)`);
-  if (!Number.isInteger(o.weeks)||o.weeks<1||o.weeks>520) throw new Error('Duração inválida');
+  if (!Number.isInteger(o.weeks)||o.weeks<1||o.weeks>MAX_WEEKS) throw new Error(`Duração inválida (1 a ${MAX_WEEKS} semanas)`);
   for(const v of [p.incubationDays,p.infectiousDays,p.immunityDays]) if(!Number.isFinite(v)||v<1) throw new Error('Duração epidemiológica inválida');
   for(const v of [p.fatalityRisk,p.transmissionPerContact]) if(!Number.isFinite(v)||v<0||v>1) throw new Error('Probabilidade inválida');
   const f=o.contagionFactor??1; if(!Number.isFinite(f)||f<0||f>5) throw new Error('Fator de transmissão inválido');

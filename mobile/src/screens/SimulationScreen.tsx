@@ -8,11 +8,12 @@ import SimulationCharts from "../components/SimulationCharts";
 import { SafeAreaView } from "react-native-safe-area-context";
 import SegmentedControl from "../components/ui/SegmentedControl";
 import AppButton from "../components/ui/AppButton";
+import SliderField from "../components/ui/SliderField";
 import type { Theme } from "../theme/theme";
 import { useTheme } from "../theme/ThemeProvider";
 import Header from "../components/Header";
 import type { SimulationParams } from "./routeParams";
-import { CITY_POPULATION, MOBILITY_CONTACTS, isValidPopulation, runScenarioComparison } from "../simulation/simulationEngine";
+import { CITY_POPULATION, MAX_WEEKS, MOBILITY_CONTACTS, isValidPopulation, runScenarioComparison } from "../simulation/simulationEngine";
 import type { SimulationResult } from "../simulation/simulationEngine";
 import { DISEASE_PROFILES } from "../simulation/diseaseProfiles";
 import type { DiseaseId } from "../simulation/diseaseProfiles";
@@ -20,34 +21,84 @@ import type { DiseaseId } from "../simulation/diseaseProfiles";
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 
 type ScenarioId = "A" | "B";
+type MeasureId = "vaccine" | "mask" | "distance" | "lockdown";
+/** Parâmetros de um cenário. Cada medida tem adesão e período próprios, como no Simulador-Facepe. */
 type ScenarioConfig = {
   vaccine: boolean; mask: boolean; distance: boolean; lockdown: boolean;
-  /** Transmissão relativa ao perfil da doença, em %. */
-  transmission: number;
-  coverage: number; efficacy: number; campaign: number; deathProtection: number;
-  intensity: number; maskEffect: number; distanceEffect: number; lockEffect: number;
-  startWeek: number; endWeek: number;
+  /** Vacinação: cobertura e semana de início (Facepe); eficácia, campanha e proteção contra óbito (avançadas). */
+  coverage: number; vaccineStart: number; efficacy: number; campaign: number; deathProtection: number;
+  maskAdherence: number; maskStart: number; maskEnd: number; maskEffect: number;
+  distanceAdherence: number; distanceStart: number; distanceEnd: number; distanceEffect: number;
+  lockAdherence: number; lockStart: number; lockEnd: number; lockEffect: number;
 };
 type NumericKey = { [K in keyof ScenarioConfig]: ScenarioConfig[K] extends number ? K : never }[keyof ScenarioConfig];
-// Coeficientes do simulador original: máscara 18% < distanciamento 30% < lockdown 60%.
+type MeasureMeta = { label: string; hint: string; level: NumericKey; levelLabel: string; start: NumericKey; end?: NumericKey };
+const MEASURES: Record<MeasureId, MeasureMeta> = {
+  vaccine: { label:"Vacinação", hint:"Imuniza parte da população ao longo da campanha.", level:"coverage", levelLabel:"Cobertura da vacinação", start:"vaccineStart" },
+  mask: { label:"Máscaras", hint:"Reduz a chance de transmissão em cada contato.", level:"maskAdherence", levelLabel:"Adesão ao uso de máscaras", start:"maskStart", end:"maskEnd" },
+  distance: { label:"Distanciamento", hint:"Reduz os contatos entre as pessoas.", level:"distanceAdherence", levelLabel:"Adesão ao distanciamento", start:"distanceStart", end:"distanceEnd" },
+  lockdown: { label:"Lockdown", hint:"Reduz fortemente os contatos entre as pessoas.", level:"lockAdherence", levelLabel:"Adesão ao lockdown", start:"lockStart", end:"lockEnd" },
+};
+const MEASURE_IDS = Object.keys(MEASURES) as MeasureId[];
+const DEFAULT_WEEKS = MAX_WEEKS;
+// Coeficientes do Simulador-Facepe: vacina com 75% de eficácia em campanha de 4 semanas;
+// máscara 18% < distanciamento 30% < lockdown 60%.
 const DEFAULT_CONFIG: ScenarioConfig = {
-  vaccine:false, mask:false, distance:false, lockdown:false, transmission:100,
-  coverage:60, efficacy:75, campaign:4, deathProtection:90,
-  intensity:100, maskEffect:18, distanceEffect:30, lockEffect:60, startWeek:1, endWeek:52,
+  vaccine:false, mask:false, distance:false, lockdown:false,
+  coverage:60, vaccineStart:1, efficacy:75, campaign:4, deathProtection:90,
+  maskAdherence:80, maskStart:1, maskEnd:DEFAULT_WEEKS, maskEffect:18,
+  distanceAdherence:80, distanceStart:1, distanceEnd:DEFAULT_WEEKS, distanceEffect:30,
+  lockAdherence:80, lockStart:1, lockEnd:DEFAULT_WEEKS, lockEffect:60,
 };
 /** Mesmos parâmetros, nenhuma medida ativa. */
 const NONE = (c: ScenarioConfig): ScenarioConfig => ({ ...c, vaccine:false, mask:false, distance:false, lockdown:false });
-const sameConfig = (a: ScenarioConfig, b: ScenarioConfig) => {
-  const active = (c: ScenarioConfig) => [c.transmission, c.vaccine && [c.coverage,c.efficacy,c.campaign,c.deathProtection,c.startWeek],
-    (c.mask||c.distance||c.lockdown) && [c.intensity,c.startWeek,c.endWeek], c.mask && c.maskEffect, c.distance && c.distanceEffect, c.lockdown && c.lockEffect];
-  return JSON.stringify(active(a)) === JSON.stringify(active(b));
+/** Configuração inicial de cada missão, com os padrões do Simulador-Facepe. */
+function initialConfigs(missionId: string): Record<ScenarioId, ScenarioConfig> {
+  const A = { ...DEFAULT_CONFIG };
+  switch (missionId) {
+    case "vacina": return { A, B: { ...DEFAULT_CONFIG, vaccine:true, coverage:60, vaccineStart:1 } };
+    // Mesma adesão (80%) nas duas medidas, para a comparação ser justa.
+    case "mascara": return { A, B: { ...DEFAULT_CONFIG, mask:true, distance:true } };
+    // No Facepe o cenário 2 começa vazio, o que deixa A e B idênticos; aqui todas as medidas começam ativas.
+    case "sem-intervencao": return { A, B: { ...DEFAULT_CONFIG, vaccine:true, mask:true, distance:true, lockdown:true } };
+    default: return { A, B: { ...DEFAULT_CONFIG, vaccine:true, coverage:50, vaccineStart:4, mask:true, maskAdherence:50 } };
+  }
+}
+/** Parâmetros do modelo (aba Avançadas): chave, rótulo, mínimo, máximo, passo e unidade. */
+type Range = [key: NumericKey, label: string, min: number, max: number, step: number, unit: string];
+const ADVANCED: Record<MeasureId, Range[]> = {
+  vaccine: [["efficacy","Eficácia contra infecção",0,100,5,"%"],["deathProtection","Proteção contra óbito",0,100,5,"%"],["campaign","Duração da campanha",1,12,1," sem."]],
+  mask: [["maskEffect","Eficácia das máscaras",0,100,1,"%"]],
+  distance: [["distanceEffect","Redução de contatos por distanciamento",0,100,1,"%"]],
+  lockdown: [["lockEffect","Redução de contatos por lockdown",0,100,1,"%"]],
 };
+/** Só os parâmetros das medidas ativas contam para dizer se dois cenários são iguais. */
+const activeParams = (c: ScenarioConfig) => MEASURE_IDS.map(id => {
+  const m = MEASURES[id];
+  return c[id] && [m.level, m.start, m.end, ...ADVANCED[id].map(([k]) => k)].map(k => k && c[k]);
+});
+const sameConfig = (a: ScenarioConfig, b: ScenarioConfig) => JSON.stringify(activeParams(a)) === JSON.stringify(activeParams(b));
 function describe(c: ScenarioConfig) {
-  const parts = [c.vaccine && `Vacina ${c.coverage}%`, c.mask && "Máscara", c.distance && "Distanciamento", c.lockdown && "Lockdown"].filter(Boolean) as string[];
-  let text = parts.length ? parts.join(" + ") : "Sem medidas";
-  if ((c.mask || c.distance || c.lockdown) && c.intensity < 100) text += ` (adesão ${c.intensity}%)`;
-  if (c.transmission !== 100) text += ` · transmissão ${c.transmission}%`;
-  return text;
+  const others = MEASURE_IDS.filter(id => id !== "vaccine" && c[id]);
+  const levels = new Set(others.map(id => c[MEASURES[id].level]));
+  const adherence = (n: number) => n < 100 ? ` (adesão ${n}%)` : "";
+  const shared = levels.size === 1 ? [...levels][0] : undefined;
+  const parts = [
+    ...(c.vaccine ? [`Vacina ${c.coverage}%`] : []),
+    ...others.map(id => MEASURES[id].label + (shared === undefined ? adherence(c[MEASURES[id].level]) : "")),
+  ];
+  if (!parts.length) return "Sem medidas";
+  return parts.join(" + ") + (shared !== undefined ? adherence(shared) : "");
+}
+/** Ajusta os períodos quando a duração muda; um fim que ia até a última semana continua indo. */
+function fitWeeks(c: ScenarioConfig, oldWeeks: number, weeks: number): ScenarioConfig {
+  const next = { ...c };
+  for (const id of MEASURE_IDS) {
+    const { start, end } = MEASURES[id];
+    next[start] = Math.min(c[start], weeks);
+    if (end) next[end] = Math.max(next[start], c[end] >= oldWeeks ? weeks : Math.min(c[end], weeks));
+  }
+  return next;
 }
 
 export default function SimulationScreen() {
@@ -61,7 +112,7 @@ export default function SimulationScreen() {
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [disease, setDisease] = useState<DiseaseId>("covid");
   const [seedText,setSeedText]=useState("");
-  const [weeks, setWeeks] = useState(52);
+  const [weeks, setWeeks] = useState(DEFAULT_WEEKS);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<SimulationResult | null>(null);
@@ -82,33 +133,41 @@ export default function SimulationScreen() {
   // Missão 03: medidas configuráveis só no cenário B (A fica sem proteção, como no original).
   // Missão 04: os dois cenários são montados pelo usuário.
   const free = custom || noAction;
-  const [configs,setConfigs]=useState<Record<ScenarioId,ScenarioConfig>>(() => ({
-    A: { ...DEFAULT_CONFIG },
-    B: { ...DEFAULT_CONFIG, vaccine:noAction, mask:noAction, distance:noAction, lockdown:noAction, startWeek: vaccination ? 4 : 1 },
-  }));
+  const [transmission, setTransmission] = useState(100);
+  const [configs,setConfigs]=useState<Record<ScenarioId,ScenarioConfig>>(() => initialConfigs(missionId));
   const [editing,setEditing]=useState<ScenarioId>(custom ? "A" : "B");
   const editId: ScenarioId = custom ? editing : "B";
   const cfg = configs[editId];
   const update = <K extends keyof ScenarioConfig>(key: K, value: ScenarioConfig[K]) => {
     setConfigs(c => {
       const next = { ...c[editId], [key]: value };
-      // A semana final nunca fica antes da inicial.
-      if (key === "startWeek" && next.endWeek < next.startWeek) next.endWeek = weeks;
+      // A semana de término nunca fica antes da de início.
+      for (const id of MEASURE_IDS) {
+        const { start, end } = MEASURES[id];
+        if (key === start && end && next[end] < next[start]) next[end] = weeks;
+      }
       return { ...c, [editId]: next };
     });
     setResult(null);
+  };
+  const changeWeeks = (n: number) => {
+    setConfigs(c => ({ A: fitWeeks(c.A, weeks, n), B: fitWeeks(c.B, weeks, n) }));
+    setWeeks(n); setResult(null);
   };
   // Configuração efetiva de cada cenário conforme a missão.
   const scenarios: Record<ScenarioId,ScenarioConfig> = vaccination ? { A: NONE(configs.B), B: { ...NONE(configs.B), vaccine:true } }
     : masks ? { A: { ...NONE(configs.B), mask:true }, B: { ...NONE(configs.B), distance:true } }
     : noAction ? { A: NONE(configs.B), B: configs.B }
     : configs;
-  const hasMeasures = (c: ScenarioConfig) => c.vaccine || c.mask || c.distance || c.lockdown;
-  const iv = (c: ScenarioConfig, enabled: boolean, efficacy: number) => ({ enabled, intensity: c.intensity/100, efficacy:efficacy/100, start: Math.min(c.startWeek,weeks), end: Math.min(Math.max(c.startWeek,c.endWeek),weeks) });
+  const hasMeasures = (c: ScenarioConfig) => MEASURE_IDS.some(id => c[id]);
+  const iv = (enabled: boolean, adherence: number, start: number, end: number, efficacy: number) =>
+    ({ enabled, intensity: adherence/100, efficacy: efficacy/100, start: Math.min(start,weeks), end: Math.min(Math.max(start,end),weeks) });
   const optionsFor = (c: ScenarioConfig) => ({
-    contagionFactor: c.transmission/100,
-    vaccination: { enabled: c.vaccine, percentage: c.coverage/100, week: Math.min(c.startWeek,weeks), efficacy:c.efficacy/100, campaignWeeks:c.campaign, deathProtection:c.deathProtection/100 },
-    masks: iv(c,c.mask,c.maskEffect), distancing: iv(c,c.distance,c.distanceEffect), lockdown: iv(c,c.lockdown,c.lockEffect),
+    contagionFactor: transmission/100,
+    vaccination: { enabled: c.vaccine, percentage: c.coverage/100, week: Math.min(c.vaccineStart,weeks), efficacy:c.efficacy/100, campaignWeeks:c.campaign, deathProtection:c.deathProtection/100 },
+    masks: iv(c.mask,c.maskAdherence,c.maskStart,c.maskEnd,c.maskEffect),
+    distancing: iv(c.distance,c.distanceAdherence,c.distanceStart,c.distanceEnd,c.distanceEffect),
+    lockdown: iv(c.lockdown,c.lockAdherence,c.lockStart,c.lockEnd,c.lockEffect),
   });
   async function start() {
     if (busy.current || !validCity) return;
@@ -127,12 +186,30 @@ export default function SimulationScreen() {
       if (mounted.current) setError(cancelled.current ? "Simulação cancelada." : e instanceof Error ? e.message : String(e));
     } finally { busy.current = false; if (mounted.current) setRunning(false); }
   }
-  function choices<K extends NumericKey>(label:string,key:K,values:number[]){const value=cfg[key];return <View><Text style={styles.description}>{label}: {value}</Text><View style={[styles.choices,{flexWrap:"wrap"}]}>{values.map(n=><TouchableOpacity key={n} disabled={running} onPress={()=>update(key,n)} accessibilityRole="button" accessibilityState={{selected:n===value,disabled:running}} style={[styles.choice,n===value&&styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View></View>;}
-  const labelA = masks ? "Máscaras" : custom ? describe(configs.A) : "Sem intervenção";
-  const labelB = masks ? "Distanciamento" : custom ? describe(configs.B) : noAction ? "Com medidas de proteção" : "Com vacinação";
+  const slider = (label:string, value:number, min:number, max:number, onChange:(n:number)=>void, unit="", step=1) =>
+    <SliderField label={label} value={value} min={min} max={max} step={step} unit={unit} disabled={running} onChange={onChange}/>;
+  const field = <K extends NumericKey>(label:string, key:K, min:number, max:number, unit="", step=1) => slider(label, cfg[key], min, max, n=>update(key,n), unit, step);
+  /** Uma medida: liga/desliga (quando configurável) e, se ativa, os parâmetros do Simulador-Facepe. */
+  function measure(id:MeasureId, title?:string, toggle=true){
+    const m = MEASURES[id];
+    const on = !toggle || cfg[id];
+    return <View key={id} style={styles.measure}>
+      {toggle
+        ? <TouchableOpacity disabled={running} accessibilityRole="switch" accessibilityState={{checked:on,disabled:running}} style={[styles.choice,on&&styles.selected]} onPress={()=>update(id,!cfg[id])}><Text style={styles.buttonText}>{on?"✓ ":"○ "}{title ?? m.label}</Text></TouchableOpacity>
+        : <Text style={styles.scenarioTitle}>{title ?? m.label}</Text>}
+      <Text style={styles.description}>{m.hint}</Text>
+      {on && <>
+        {field(m.levelLabel, m.level, 5, 100, "%", 5)}
+        {field("Semana de início", m.start, 1, weeks)}
+        {m.end ? field("Semana de término", m.end, cfg[m.start], weeks) : <Text style={styles.description}>Campanha de {cfg.campaign} {cfg.campaign===1?"semana":"semanas"} a partir da semana {cfg.vaccineStart}.</Text>}
+      </>}
+    </View>;
+  }
+  const labelA = masks || custom ? describe(scenarios.A) : "Sem intervenção";
+  const labelB = describe(scenarios.B);
   const scenarioPicker = custom && <View style={{marginBottom:12}}><Text style={styles.cardLabel}>CONFIGURANDO</Text><SegmentedControl options={[{label:"Cenário A",value:"A"},{label:"Cenário B",value:"B"}]} value={editing} onChange={setEditing}/></View>;
-  const showVaccine = vaccination || (free && cfg.vaccine);
-  const showMeasures = masks || (free && (cfg.mask || cfg.distance || cfg.lockdown));
+  // Medidas cujos parâmetros de modelo (aba Avançadas) se aplicam ao cenário em edição.
+  const modelMeasures: MeasureId[] = vaccination ? ["vaccine"] : masks ? ["mask","distance"] : MEASURE_IDS.filter(id=>cfg[id]);
   return <View style={styles.container}>
     <StatusBar barStyle={resolvedMode === "dark" ? "light-content" : "dark-content"} />
     <Header subtitle="LABORATÓRIO VIRTUAL" />
@@ -152,28 +229,39 @@ export default function SimulationScreen() {
       {tab === "results" && (result ? <SimulationResults result={result} labelA={labelA} labelB={labelB}/> : <View style={styles.card}><Text style={styles.description}>Execute a simulação para visualizar os resultados.</Text></View>)}
     </ScrollView>
     <SettingsPanel visible={settingsOpen} onClose={()=>setSettingsOpen(false)} basic={<>
-    <View style={styles.card}><Text style={styles.cardLabel}>PERFIL EPIDEMIOLÓGICO</Text>{(Object.keys(DISEASE_PROFILES) as DiseaseId[]).map(id => <TouchableOpacity key={id} disabled={running} onPress={() => {setDisease(id);setResult(null);}} accessibilityRole="button" accessibilityState={{selected:disease===id,disabled:running}} style={[styles.choice,disease===id && styles.selected]}><Text style={styles.buttonText}>{DISEASE_PROFILES[id].name}</Text></TouchableOpacity>)}<Text style={styles.description}>Parâmetros educacionais ilustrativos, não calibrados.</Text></View>
-    <View style={styles.card}><Text style={styles.cardLabel}>DURAÇÃO (SEMANAS)</Text><View style={styles.choices}>{[2,10,26,52].map(n => <TouchableOpacity key={n} disabled={running} onPress={() => {setWeeks(n);setConfigs(c=>({A:{...c.A,startWeek:Math.min(c.A.startWeek,n),endWeek:n},B:{...c.B,startWeek:Math.min(c.B.startWeek,n),endWeek:n}}));setResult(null);}} accessibilityRole="button" accessibilityState={{selected:weeks===n,disabled:running}} style={[styles.choice, weeks===n && styles.selected]}><Text style={styles.buttonText}>{n}</Text></TouchableOpacity>)}</View>
-    <Text style={styles.description}>Cada doente encontra por dia 8 vizinhos e {MOBILITY_CONTACTS} pessoas aleatórias da cidade; chance de transmissão por encontro: {(DISEASE_PROFILES[disease].transmissionPerContact * 100).toLocaleString("pt-BR")}%. {vaccination ? "Vacinação configurável." : masks ? "Máscaras versus distanciamento." : "Intervenções conforme a missão."}</Text>
+    <View style={styles.card}><Text style={styles.cardLabel}>SEU EXPERIMENTO</Text>
+      <Text style={styles.title}>{missionTitle}</Text>
+      <Text style={styles.description}>{cityName} · {validCity ? `${fmt(population)} hab.` : "população inválida"}</Text>
+      <Text style={styles.description}>A — {labelA}</Text>
+      <Text style={styles.description}>B — {labelB}</Text>
     </View>
-    {free && <View style={styles.card}><Text style={styles.cardLabel}>{custom ? "MEDIDAS POR CENÁRIO" : "MEDIDAS DO CENÁRIO B"}</Text>
-    {scenarioPicker}
-    {([ ["Vacinação","vaccine"], ["Máscaras","mask"], ["Distanciamento","distance"], ["Lockdown","lockdown"] ] as const).map(([label,key]) => <TouchableOpacity key={key} disabled={running} accessibilityRole="button" accessibilityState={{selected:cfg[key],disabled:running}} style={[styles.choice,cfg[key]&&styles.selected]} onPress={() => update(key,!cfg[key])}><Text style={styles.buttonText}>{cfg[key] ? "✓ " : "○ "}{label}</Text></TouchableOpacity>)}
-    {custom && <View style={{marginTop:12}}>{choices("Transmissão (% da doença escolhida)","transmission",[50,75,100,150,200])}</View>}
-    <Text style={styles.description}>{custom ? `Resumo — A: ${describe(configs.A)} · B: ${describe(configs.B)}. Parâmetros detalhados de cada cenário em Avançadas.` : "O cenário A fica sempre sem proteção."} Parâmetros educacionais, não calibrados.</Text>
-    </View>}
+    <View style={styles.card}><Text style={styles.cardLabel}>PARÂMETROS DA DOENÇA</Text>
+      {(Object.keys(DISEASE_PROFILES) as DiseaseId[]).map(id => <TouchableOpacity key={id} disabled={running} onPress={() => {setDisease(id);setResult(null);}} accessibilityRole="button" accessibilityState={{selected:disease===id,disabled:running}} style={[styles.choice,disease===id && styles.selected]}><Text style={styles.buttonText}>{DISEASE_PROFILES[id].name}</Text></TouchableOpacity>)}
+      <View style={{marginTop:12}}>{slider("Velocidade de contágio (relativa à doença)", transmission, 25, 200, n=>{setTransmission(n);setResult(null);}, "%", 5)}</View>
+      <Text style={styles.description}>Vale para os dois cenários. Cada doente encontra por dia 8 vizinhos e {MOBILITY_CONTACTS} pessoas aleatórias da cidade; chance de transmissão por encontro: {(DISEASE_PROFILES[disease].transmissionPerContact * transmission).toLocaleString("pt-BR", {maximumFractionDigits:2})}%. Parâmetros educacionais ilustrativos, não calibrados.</Text>
+    </View>
+    <View style={styles.card}><Text style={styles.cardLabel}>DURAÇÃO DA SIMULAÇÃO</Text>
+      {slider("Semanas (até 1 ano)", weeks, 1, MAX_WEEKS, changeWeeks)}
+    </View>
+    <View style={styles.card}><Text style={styles.cardLabel}>MEDIDAS DE PROTEÇÃO</Text>
+      {scenarioPicker}
+      {vaccination && <><Text style={styles.description}>O cenário A fica sem proteção; o B recebe a vacinação.</Text>{measure("vaccine","Cenário B · Vacinação",false)}</>}
+      {masks && <><Text style={styles.description}>Cada cenário usa uma única medida, para comparar qual evita mais mortes.</Text>{measure("mask","Cenário A · Máscaras",false)}{measure("distance","Cenário B · Distanciamento",false)}</>}
+      {noAction && <Text style={styles.description}>O cenário A fica sem nenhuma medida. Escolha as medidas do cenário B.</Text>}
+      {custom && <Text style={styles.description}>Escolha as medidas do cenário {editing}.</Text>}
+      {free && MEASURE_IDS.map(id => measure(id))}
+    </View>
     </>} advanced={<>
-    <View style={styles.card}><Text style={styles.cardLabel}>CONFIGURAÇÃO DO EXPERIMENTO</Text>
-    <Text style={styles.description}>Semente aleatória: vazio sorteia uma nova a cada execução. Para repetir um resultado, digite a semente mostrada em Resultados.</Text>
-    <TextInput editable={!running} keyboardType="numeric" value={seedText} onChangeText={v=>{setSeedText(v);setResult(null);}} accessibilityLabel="Semente aleatória" placeholder="Vazio = sorteada a cada execução" placeholderTextColor={colors.muted} style={styles.seedInput}/>
-    {scenarioPicker}
-    {(vaccination||masks||(free&&hasMeasures(cfg)))&&choices("Semana inicial","startWeek",[1,2,4,10].filter(n=>n<=weeks))}
-    {showVaccine&&<>{choices("Cobertura (%)","coverage",[0,20,40,60,80,100])}{choices("Eficácia contra infecção (%)","efficacy",[25,50,75,90])}{choices("Proteção contra óbito (%)","deathProtection",[0,50,75,90])}{choices("Campanha (semanas)","campaign",[1,2,4,8])}</>}
-    {showMeasures&&<>{choices("Adesão/intensidade (%)","intensity",[25,50,75,100])}{choices("Semana final (limitada à duração)","endWeek",[...new Set([2,10,26,52,weeks])].filter(n=>n<=weeks&&n>=cfg.startWeek))}</>}
-    {(masks||(free&&cfg.mask))&&choices("Eficácia das máscaras (%)","maskEffect",[18,25,50,75])}
-    {(masks||(free&&cfg.distance))&&choices("Redução de contatos por distanciamento (%)","distanceEffect",[30,50,75,90])}
-    {(free&&cfg.lockdown)&&choices("Redução de contatos por lockdown (%)","lockEffect",[60,80,100])}
-    <Text style={styles.description}>Padrões do simulador original: máscara 18%, distanciamento 30%, lockdown 60%. Com eficácias iguais, máscara e distanciamento produzem o mesmo resultado. Proteção vacinal: 365 dias. Valores ilustrativos. Imunes na contagem representam recuperação, não cobertura vacinal.</Text></View>
+    <View style={styles.card}><Text style={styles.cardLabel}>EFICÁCIA DAS MEDIDAS</Text>
+      {scenarioPicker}
+      {modelMeasures.length ? modelMeasures.map(id => <View key={id} style={styles.measure}><Text style={styles.scenarioTitle}>{MEASURES[id].label}</Text>{ADVANCED[id].map(([key,label,min,max,step,unit]) => <View key={key}>{field(label,key,min,max,unit,step)}</View>)}</View>)
+        : <Text style={styles.description}>Ative uma medida em Básicas para ajustar a eficácia dela.</Text>}
+      <Text style={styles.description}>Padrões do simulador original: vacina com 75% de eficácia em campanha de 4 semanas; máscara 18%, distanciamento 30%, lockdown 60%. Com eficácias iguais, máscara e distanciamento produzem o mesmo resultado. Proteção vacinal: 365 dias. Valores ilustrativos. Imunes na contagem representam recuperação, não cobertura vacinal.</Text>
+    </View>
+    <View style={styles.card}><Text style={styles.cardLabel}>REPRODUTIBILIDADE</Text>
+      <Text style={styles.description}>Semente aleatória: vazio sorteia uma nova a cada execução. Para repetir um resultado, digite a semente mostrada em Resultados.</Text>
+      <TextInput editable={!running} keyboardType="numeric" value={seedText} onChangeText={v=>{setSeedText(v);setResult(null);}} accessibilityLabel="Semente aleatória" placeholder="Vazio = sorteada a cada execução" placeholderTextColor={colors.muted} style={styles.seedInput}/>
+    </View>
     </>}/>
     <SafeAreaView edges={["bottom"]} style={styles.bottom}>
       {!!error && <Text accessibilityRole="alert" style={{color:colors.danger}}>{error}</Text>}
@@ -184,6 +272,6 @@ export default function SimulationScreen() {
 function createStyles(theme: Theme) {
   const { colors, spacing, typography, radius, layout } = theme;
   return StyleSheet.create({
-  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
+  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},measure:{gap:4,marginBottom:12},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
 });
 }

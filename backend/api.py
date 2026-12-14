@@ -28,6 +28,8 @@ VACCINATION_COVERAGE = 0.80    # % da população alvo que a campanha pretende c
 VACCINATION_EFFICACY = 0.75    # eficácia da vacina em imunizar os vacinados
 VACCINATION_CAMPAIGN_WEEKS = 4 # duração da campanha de vacinação, em semanas
 
+MAX_WEEKS = 52                 # duração máxima da simulação: 1 ano
+
 MASKS_REDUCTION       = 0.18   # redução na transmissão por uso de máscara
 DISTANCING_REDUCTION  = 0.30   # redução de contato por distanciamento social
 LOCKDOWN_REDUCTION     = 0.60  # redução de contato por lockdown rígido
@@ -36,23 +38,23 @@ LOCKDOWN_REDUCTION     = 0.60  # redução de contato por lockdown rígido
 
 class SimulationRequest(BaseModel):
     city: str = "igarassu"
-    weeks: int = Field(52, ge=1, le=520)
+    weeks: int = Field(52, ge=1, le=MAX_WEEKS)
     contagion_factor: float = Field(0.5, ge=0.0, le=1.0)
     vaccination: bool = False
     vaccination_pct: float = Field(0.80, ge=0.0, le=1.0)
-    vaccination_week: int = Field(1, ge=1, le=520)   # semana em que a campanha COMEÇA
+    vaccination_week: int = Field(1, ge=1, le=MAX_WEEKS)   # semana em que a campanha COMEÇA
     masks: bool = False
     masks_adherence: float = Field(0.0, ge=0.0, le=1.0)
-    masks_start: int = Field(1, ge=1, le=520)
-    masks_end: int = Field(52, ge=1, le=520)
+    masks_start: int = Field(1, ge=1, le=MAX_WEEKS)
+    masks_end: int = Field(52, ge=1, le=MAX_WEEKS)
     distancing: bool = False
     distancing_intensity: float = Field(0.0, ge=0.0, le=1.0)
-    distancing_start: int = Field(1, ge=1, le=520)
-    distancing_end: int = Field(52, ge=1, le=520)
+    distancing_start: int = Field(1, ge=1, le=MAX_WEEKS)
+    distancing_end: int = Field(52, ge=1, le=MAX_WEEKS)
     lockdown: bool = False
     lockdown_intensity: float = Field(0.0, ge=0.0, le=1.0)
-    lockdown_start: int = Field(1, ge=1, le=520)
-    lockdown_end: int = Field(52, ge=1, le=520)
+    lockdown_start: int = Field(1, ge=1, le=MAX_WEEKS)
+    lockdown_end: int = Field(52, ge=1, le=MAX_WEEKS)
 
     @model_validator(mode="after")
     def check_periods(self):
