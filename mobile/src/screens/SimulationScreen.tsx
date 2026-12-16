@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, StatusBar } from "react-native";
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, StatusBar, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import SettingsPanel from "../components/SettingsPanel";
 import SpatialSimulation from "../components/SpatialSimulation";
@@ -126,8 +126,14 @@ export default function SimulationScreen() {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [error, setError] = useState("");
+  const { height: windowHeight } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  // Altura para o quadro principal das abas Simulação e Gráficos, descontadas as margens.
+  const fitHeight = viewportHeight - 2 * theme.spacing.sm;
   // Sem resultado (antes de rodar ou após mudar um parâmetro) as abas somem e só há a simulação.
   const activeTab = result ? tab : "simulation";
+  // Em telas baixas, a linha da cidade sai do topo para o quadro das grades caber.
+  const compact = !!result && windowHeight < 780;
   const busy = useRef(false);
   const cancelled = useRef(false);
   const mounted = useRef(true);
@@ -188,8 +194,8 @@ export default function SimulationScreen() {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
       const seedInput=seedText.trim();
       if(seedInput!==""&&(!/^\d+$/.test(seedInput)||Number(seedInput)>4294967295)) throw new Error("Semente inválida (0 a 4294967295) — deixe vazio para sortear.");
-      if(noAction && !hasMeasures(configs.B)) throw new Error("Ative ao menos uma medida para o cenário B em ⚙ Configurações. Sem medidas, A e B ficam idênticos.");
-      if(custom && sameConfig(configs.A,configs.B)) throw new Error("Os cenários A e B estão iguais. Mude alguma medida ou parâmetro de um deles em ⚙ Configurações.");
+      if(noAction && !hasMeasures(configs.B)) throw new Error("Ative ao menos uma medida para o cenário B em ⚙ Configurar cenários. Sem medidas, A e B ficam idênticos.");
+      if(custom && sameConfig(configs.A,configs.B)) throw new Error("Os cenários A e B estão iguais. Mude alguma medida ou parâmetro de um deles em ⚙ Configurar cenários.");
       const base = { population, weeks, disease, seed:seedInput===""?undefined:Number(seedInput), shouldCancel: () => cancelled.current, onProgress: (n:number,t:number) => { if (mounted.current) setProgress(n/t); } };
       const data = await runScenarioComparison({ ...base, ...optionsFor(scenarios.A) }, { ...base, ...optionsFor(scenarios.B) });
       if (mounted.current && !cancelled.current) setResult(data);
@@ -228,9 +234,11 @@ export default function SimulationScreen() {
         : <Text style={styles.description}>Sem medidas de proteção</Text>}
     </View>;
   };
+  const cityLine = <Text style={styles.description}>{cityName} · {validCity ? `${fmt(population)} hab.` : "População inválida"} · {weeksLabel(weeks)}</Text>;
   // Quadro mostrado antes e durante a execução: tudo o que será simulado.
   const experimentCard = <View style={styles.card}>
     <Text style={styles.scenarioTitle}>Experimento {running ? "em andamento" : "pronto para executar"}</Text>
+    {!running && <View style={styles.settingsCallout}><Text style={styles.description}>Confira os valores abaixo. Quer testar outra doença, duração ou medida?</Text><AppButton variant="secondary" label="⚙ Configurar cenários" onPress={()=>setSettingsOpen(true)}/></View>}
     {paramRow("Cidade", cityName)}
     {paramRow("População", validCity ? `${fmt(population)} hab.` : "inválida")}
     {paramRow("Doença", DISEASE_PROFILES[disease].name)}
@@ -239,26 +247,27 @@ export default function SimulationScreen() {
     {paramRow("Semente aleatória", seedText.trim() || "sorteada")}
     {scenarioSummary("A")}
     {scenarioSummary("B")}
-    {!running && <Text style={[styles.description,styles.scenarioSummary]}>Para mudar algum valor, toque em ⚙ Configurações.</Text>}
-  </View>;
+      </View>;
   // Medidas cujos parâmetros de modelo (aba Avançadas) se aplicam ao cenário em edição.
   const modelMeasures: MeasureId[] = vaccination ? ["vaccine"] : masks ? ["mask","distance"] : MEASURE_IDS.filter(id=>cfg[id]);
   return <View style={styles.container}>
     <StatusBar barStyle={resolvedMode === "dark" ? "light-content" : "dark-content"} />
     <Header subtitle="LABORATÓRIO VIRTUAL" />
     <View style={styles.top}>
-      <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>router.canGoBack() ? router.back() : router.replace("/")}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)}><Text style={styles.link}>{"⚙ Configurações"}</Text></TouchableOpacity></View>
+      <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>router.canGoBack() ? router.back() : router.replace("/")}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)} hitSlop={7} style={[styles.settingsButton,running&&styles.settingsDisabled]}><Text style={styles.settingsText}>⚙ Configurar cenários</Text></TouchableOpacity></View>
       <Text style={styles.title}>{missionTitle}</Text>
-      <Text style={styles.description}>{cityName} · {validCity ? `${fmt(population)} hab.` : "População inválida"} · {weeks} semanas</Text>
+      {!compact && cityLine}
       {result && <SegmentedControl options={[{label:"Simulação",value:"simulation"},{label:"Gráficos",value:"charts"},{label:"Resultados",value:"results"}]} value={tab} onChange={setTab}/>}
     </View>
-    <ScrollView key={activeTab} style={{flex:1}} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView key={activeTab} style={{flex:1}} onLayout={e=>setViewportHeight(e.nativeEvent.layout.height)} contentContainerStyle={[styles.content,result&&activeTab!=="results"&&styles.contentTight]} keyboardShouldPersistTaps="handled">
 
       {activeTab === "simulation" && <>
-        <View style={styles.card}><Text style={styles.cardLabel}>HIPÓTESE CIENTÍFICA</Text><Text style={styles.description}>{hypothesis}</Text></View>
-        {result ? <SpatialSimulation result={result} labelA={labelA} labelB={labelB}/> : experimentCard}
+        {/* Com resultado, as grades vêm primeiro para caberem na tela sem rolar. */}
+        {result ? <View style={styles.spatial}><SpatialSimulation result={result} labelA={labelA} labelB={labelB} availableHeight={fitHeight}/></View> : null}
+        <View style={styles.card}><Text style={styles.cardLabel}>HIPÓTESE CIENTÍFICA</Text><Text style={styles.description}>{hypothesis}</Text>{compact && cityLine}</View>
+        {!result && experimentCard}
       </>}
-      {result && activeTab === "charts" && <SimulationCharts result={result} labelA={labelA} labelB={labelB}/>}
+      {result && activeTab === "charts" && <SimulationCharts result={result} labelA={labelA} labelB={labelB} availableHeight={fitHeight}/>}
       {result && activeTab === "results" && <SimulationResults result={result} labelA={labelA} labelB={labelB}/>}
     </ScrollView>
     <SettingsPanel visible={settingsOpen} onClose={()=>setSettingsOpen(false)} basic={<>
@@ -305,6 +314,6 @@ export default function SimulationScreen() {
 function createStyles(theme: Theme) {
   const { colors, spacing, typography, radius, layout } = theme;
   return StyleSheet.create({
-  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},measure:{gap:4,marginBottom:12},paramRow:{flexDirection:"row",justifyContent:"space-between",gap:12,paddingVertical:2},paramLabel:{flexShrink:1},paramValue:{color:colors.text,fontSize:14,lineHeight:22,fontWeight:"600",flexShrink:1},scenarioSummary:{borderTopWidth:1,borderTopColor:colors.border,marginTop:12,paddingTop:12,gap:4},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
+  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},settingsButton:{minHeight:34,justifyContent:"center",paddingHorizontal:12,borderRadius:radius.md,borderWidth:1.5,borderColor:colors.accent,backgroundColor:colors.selectedSurface},settingsText:{color:colors.accent,fontSize:13,fontWeight:"700"},settingsDisabled:{opacity:0.4},settingsCallout:{gap:8,marginBottom:12},spatial:{marginBottom:12},contentTight:{paddingTop:spacing.sm},measure:{gap:4,marginBottom:12},paramRow:{flexDirection:"row",justifyContent:"space-between",gap:12,paddingVertical:2},paramLabel:{flexShrink:1},paramValue:{color:colors.text,fontSize:14,lineHeight:22,fontWeight:"600",flexShrink:1},scenarioSummary:{borderTopWidth:1,borderTopColor:colors.border,marginTop:12,paddingTop:12,gap:4},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
 });
 }
