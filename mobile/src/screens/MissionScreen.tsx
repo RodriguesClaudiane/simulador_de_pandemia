@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, ScrollView, StatusBar, StyleSheet, TextInput, Pressable, View, type ScrollViewInstance, type TextInputInstance } from 'react-native';
+import { Alert, Keyboard, KeyboardAvoidingView, ScrollView, StatusBar, StyleSheet, TextInput, Pressable, View, type ScrollViewInstance, type TextInputInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import type { SimulationParams } from './routeParams';
@@ -71,16 +71,43 @@ const NAME_MAX_LENGTH = 40;
 /** Aceita "50000", "50.000" ou "50 000". */
 const parsePopulation = (text: string) => { const digits = text.replace(/[.\s]/g, ''); return /^\d+$/.test(digits) ? Number(digits) : NaN; };
 
+type Section = 'missions' | 'investigation' | 'city';
 export default function MissionScreen() {
   const { theme, resolvedMode } = useTheme();
   const { colors } = theme;
   const styles = React.useMemo(() => createStyles(theme), [theme]);
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const cityNameRef = useRef<TextInputInstance>(null);
   const populationRef = useRef<TextInputInstance>(null);
   const onInputFocus = useScrollToFocusedInput(scrollRef);
   const keyboardVisible = useKeyboardVisible();
+  const hypothesisRef = useRef<TextInputInstance>(null);
+  /** Posição de cada seção dentro da rolagem, para os atalhos entre elas. */
+  const sectionY = useRef<Record<Section, number>>({ missions: 0, investigation: 0, city: 0 });
+  /** Etapa atual: define os botões do rodapé. */
+  const [step, setStep] = useState<Section>('missions');
+  const goToSection = (section: Section) => {
+    setStep(section);
+    scrollRef.current?.scrollTo({ y: sectionY.current[section], animated: true });
+  };
+  const onCityFieldFocus = () => { setStep('city'); onInputFocus(); };
   const [selectedMission, setSelectedMission] = useState("vacina");
+  // Escolher uma missão leva direto à hipótese dela.
+  const selectMission = (id: string) => {
+    setSelectedMission(id);
+    // A missão livre abre o teclado: na primeira vez o campo é montado com autoFocus;
+    // o focus() cobre o caso de ela já estar selecionada.
+    if (id === 'livre') hypothesisRef.current?.focus();
+    else Keyboard.dismiss();
+    goToSection('investigation');
+  };
   const [selectedCity, setSelectedCity] = useState("igarassu");
+  const selectCustomCity = () => {
+    setSelectedCity(CUSTOM_CITY_ID);
+    setStep('city');
+    // Na primeira vez o campo é montado com autoFocus; aqui, se a opção já estava selecionada.
+    cityNameRef.current?.focus();
+  };
   const [customHypothesis, setCustomHypothesis] = useState("");
   const [customName, setCustomName] = useState("");
   const [customPopulation, setCustomPopulation] = useState("");
@@ -138,11 +165,13 @@ export default function MissionScreen() {
       <KeyboardAvoidingView behavior="padding" style={styles.scroll}>
       <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <SectionHeader eyebrow="LABORATÓRIO VIRTUAL" title="Escolha seu desafio" description="Explore como diferentes medidas afetam a propagação de doenças." />
-        <SectionHeader eyebrow="01 · MISSÃO" title="O que você quer investigar?" />
+        <View onLayout={e => { sectionY.current.missions = e.nativeEvent.layout.y; }}>
+          <SectionHeader eyebrow="01 · MISSÃO" title="O que você quer investigar?" />
+        </View>
         <View style={styles.stack}>
           {missions.map(item => {
             const selected = selectedMission === item.id;
-            return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{selected}} onPress={() => setSelectedMission(item.id)}>
+            return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{selected}} onPress={() => selectMission(item.id)}>
               <AppCard selected={selected} style={[styles.mission, { borderColor: selected ? colors.accent : colors.controlBorder }]}>
                 <View style={styles.row}><AppText variant="caption" tone={item.tone} style={styles.badge}>{item.badge}</AppText><AppText variant="caption" tone={selected?'accent':'muted'}>{selected?'✓ Selecionada':'○'}</AppText></View>
                 <AppText variant="button">{item.title}</AppText>
@@ -151,27 +180,31 @@ export default function MissionScreen() {
             </Pressable>;
           })}
         </View>
-        <SectionHeader eyebrow="02 · INVESTIGAÇÃO" title="Entenda o desafio" />
+        <View onLayout={e => { sectionY.current.investigation = e.nativeEvent.layout.y; }}>
+          <SectionHeader eyebrow="02 · INVESTIGAÇÃO" title="Entenda o desafio" />
+        </View>
         <AppCard style={styles.stack}>
           <AppText variant="section">{mission.heading}</AppText>
           <AppText>{mission.body}</AppText>
           <View style={styles.hypothesis}>
             <AppText variant="caption" tone="accent">HIPÓTESE CIENTÍFICA</AppText>
-            {selectedMission === 'livre' ? <TextInput accessibilityLabel="Sua hipótese científica" multiline style={styles.input} placeholder="O que você acha que vai acontecer?" placeholderTextColor={colors.muted} value={customHypothesis} onChangeText={setCustomHypothesis} onFocus={onInputFocus} /> : <AppText>{mission.hypothesis}</AppText>}
+            {selectedMission === 'livre' ? <TextInput ref={hypothesisRef} autoFocus accessibilityLabel="Sua hipótese científica" multiline style={styles.input} placeholder="O que você acha que vai acontecer?" placeholderTextColor={colors.muted} value={customHypothesis} onChangeText={setCustomHypothesis} onFocus={() => { setStep('investigation'); onInputFocus(); }} /> : <AppText>{mission.hypothesis}</AppText>}
           </View>
         </AppCard>
-        <SectionHeader eyebrow="03 · MUNICÍPIO" title="Onde vamos simular?" description="População utilizada no modelo." />
+        <View onLayout={e => { sectionY.current.city = e.nativeEvent.layout.y; }}>
+          <SectionHeader eyebrow="03 · MUNICÍPIO" title="Onde vamos simular?" description="População utilizada no modelo." />
+        </View>
         <View style={styles.grid}>
           {cities.map(item => {
             const selected = selectedCity === item.id;
-            return <Pressable key={item.id} style={styles.city} accessibilityRole="button" accessibilityState={{selected}} onPress={() => setSelectedCity(item.id)}>
+            return <Pressable key={item.id} style={styles.city} accessibilityRole="button" accessibilityState={{selected}} onPress={() => { setSelectedCity(item.id); setStep('city'); }}>
               <AppCard selected={selected} style={[styles.cityCard, { borderColor: selected ? colors.accent : colors.controlBorder }]}>
                 <AppText variant="button" tone={selected?'accent':'text'}>{item.name}{selected?' ✓':''}</AppText>
                 <AppText variant="caption" tone="muted">{fmt(CITY_POPULATION[item.id])} hab.</AppText>
               </AppCard>
             </Pressable>;
           })}
-          <Pressable style={styles.city} accessibilityRole="button" accessibilityLabel="Cidade fictícia: escolher nome e habitantes" accessibilityState={{selected:isCustom}} onPress={() => setSelectedCity(CUSTOM_CITY_ID)}>
+          <Pressable style={styles.city} accessibilityRole="button" accessibilityLabel="Cidade fictícia: escolher nome e habitantes" accessibilityState={{selected:isCustom}} onPress={selectCustomCity}>
             <AppCard selected={isCustom} style={[styles.cityCard, { borderColor: isCustom ? colors.accent : colors.controlBorder }]}>
               <AppText variant="button" tone={isCustom?'accent':'text'}>Cidade fictícia{isCustom?' ✓':''}</AppText>
               <AppText variant="caption" tone="muted">Você escolhe</AppText>
@@ -181,9 +214,9 @@ export default function MissionScreen() {
         {isCustom && <AppCard style={styles.stack}>
           <AppText variant="caption" tone="accent">SUA CIDADE</AppText>
           <AppText variant="caption" tone="muted">Nome da cidade</AppText>
-          <TextInput accessibilityLabel="Nome da cidade fictícia" style={styles.field} placeholder="Ex.: Vila Esperança" placeholderTextColor={colors.muted} value={customName} onChangeText={setCustomName} maxLength={NAME_MAX_LENGTH} autoCapitalize="words" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => populationRef.current?.focus()} onFocus={onInputFocus} />
+          <TextInput ref={cityNameRef} autoFocus accessibilityLabel="Nome da cidade fictícia" style={styles.field} placeholder="Ex.: Vila Esperança" placeholderTextColor={colors.muted} value={customName} onChangeText={setCustomName} maxLength={NAME_MAX_LENGTH} autoCapitalize="words" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => populationRef.current?.focus()} onFocus={onCityFieldFocus} />
           <AppText variant="caption" tone="muted">Número de habitantes ({fmt(MIN_POPULATION)} a {fmt(MAX_POPULATION)})</AppText>
-          <TextInput ref={populationRef} onFocus={onInputFocus} accessibilityLabel="Número de habitantes da cidade fictícia" style={styles.field} placeholder="Ex.: 50000" placeholderTextColor={colors.muted} value={customPopulation} onChangeText={setCustomPopulation} keyboardType="number-pad" maxLength={9} />
+          <TextInput ref={populationRef} onFocus={onCityFieldFocus} accessibilityLabel="Número de habitantes da cidade fictícia" style={styles.field} placeholder="Ex.: 50000" placeholderTextColor={colors.muted} value={customPopulation} onChangeText={setCustomPopulation} keyboardType="number-pad" maxLength={9} />
           {customPopulation.trim() !== '' && !isValidPopulation(city.population)
             ? <AppText variant="caption" tone="danger" accessibilityLiveRegion="polite">Digite um número inteiro entre {fmt(MIN_POPULATION)} e {fmt(MAX_POPULATION)}.</AppText>
             : <AppText variant="caption" tone="muted">Cada habitante vira um quadrado na grade. Cidades maiores levam mais tempo para simular.</AppText>}
@@ -192,7 +225,12 @@ export default function MissionScreen() {
       </ScrollView>
       <SafeAreaView edges={keyboardVisible ? [] : ['bottom']} style={styles.footer}>
         <AppText variant="caption" tone="muted">{mission.badge} · {city.name}</AppText>
-        <AppButton label="Começar simulação →" onPress={startSimulation} />
+        {step === 'investigation'
+          ? <View style={styles.footerActions}>
+              <AppButton variant="secondary" label="← Missões" accessibilityLabel="Voltar para as missões" onPress={() => { Keyboard.dismiss(); goToSection('missions'); }} />
+              <AppButton label="Escolher cidade →" style={styles.footerMain} onPress={() => { Keyboard.dismiss(); goToSection('city'); }} />
+            </View>
+          : <AppButton label="Começar simulação →" onPress={startSimulation} />}
       </SafeAreaView>
       </KeyboardAvoidingView>
     </View>
@@ -210,6 +248,7 @@ function createStyles({ colors, spacing, radius, layout }: Theme) {
   input:{backgroundColor:colors.surface,color:colors.text,fontSize:14,minHeight:96,textAlignVertical:'top',borderWidth:1,borderColor:colors.controlBorder,borderRadius:radius.sm,padding:spacing.sm},
   grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:spacing.sm},
   city:{width:'48.5%'},cityCard:{minHeight:76,padding:spacing.md,justifyContent:'center',gap:spacing.xs},
+  footerActions:{flexDirection:'row',gap:spacing.sm},footerMain:{flex:1},
   footer:{backgroundColor:colors.surface,borderTopWidth:1,borderTopColor:colors.border,paddingHorizontal:layout.screenPadding,paddingTop:spacing.sm,paddingBottom:spacing.sm,gap:spacing.sm},
 });
 }
