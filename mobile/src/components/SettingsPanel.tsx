@@ -5,6 +5,7 @@ import SegmentedControl from './ui/SegmentedControl';
 import AppButton from './ui/AppButton';
 import type { Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeProvider';
+import { useKeyboardVisible } from './ui/useKeyboardVisible';
 import { useScrollToFocusedInput } from './ui/useScrollToFocusedInput';
 
 type Props = { visible: boolean; onClose: () => void; basic: ReactNode; advanced: ReactNode };
@@ -16,13 +17,14 @@ export default function SettingsPanel({ visible, onClose, basic, advanced }: Pro
   const styles = useMemo(() => createStyles(theme), [theme]);
   const scrollRef = useRef<ScrollViewInstance>(null);
   useScrollToFocusedInput(scrollRef);
+  const keyboardVisible = useKeyboardVisible();
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {visible && <StatusBar barStyle={resolvedMode === 'dark' ? 'light-content' : 'dark-content'} />}
       <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Fechar configurações" />
-        <SafeAreaView style={[styles.panel, { width: Math.min(460, width * 0.92) }]} accessibilityViewIsModal>
+        <SafeAreaView edges={keyboardVisible ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']} style={[styles.panel, { width: Math.min(460, width * 0.92) }]} accessibilityViewIsModal>
           <View style={styles.header}>
             <Text accessibilityRole="header" style={styles.title}>Configurações</Text>
             <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Fechar configurações" style={styles.close}>

@@ -8,6 +8,7 @@ import AppButton from '../components/ui/AppButton';
 import AppCard from '../components/ui/AppCard';
 import AppText from '../components/ui/AppText';
 import SectionHeader from '../components/ui/SectionHeader';
+import { useKeyboardVisible } from '../components/ui/useKeyboardVisible';
 import { useScrollToFocusedInput } from '../components/ui/useScrollToFocusedInput';
 import type { Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeProvider';
@@ -77,6 +78,7 @@ export default function MissionScreen() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const populationRef = useRef<TextInputInstance>(null);
   const onInputFocus = useScrollToFocusedInput(scrollRef);
+  const keyboardVisible = useKeyboardVisible();
   const [selectedMission, setSelectedMission] = useState("vacina");
   const [selectedCity, setSelectedCity] = useState("igarassu");
   const [customHypothesis, setCustomHypothesis] = useState("");
@@ -188,7 +190,7 @@ export default function MissionScreen() {
         </AppCard>}
         <AppText variant="caption" tone="muted">Modelo educacional. Os resultados não são previsões epidemiológicas reais.</AppText>
       </ScrollView>
-      <SafeAreaView edges={['bottom']} style={styles.footer}>
+      <SafeAreaView edges={keyboardVisible ? [] : ['bottom']} style={styles.footer}>
         <AppText variant="caption" tone="muted">{mission.badge} · {city.name}</AppText>
         <AppButton label="Começar simulação →" onPress={startSimulation} />
       </SafeAreaView>
