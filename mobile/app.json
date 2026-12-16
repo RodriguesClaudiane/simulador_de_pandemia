@@ -1,27 +1,11 @@
 {
   "expo": {
     "name": "PeriferiaLab",
-    "slug": "simulador_de_pandemia",
+    "slug": "mobile",
     "version": "1.0.0",
-    "orientation": "landscape",
+    "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
-    "plugins": [
-      [
-        "expo-status-bar",
-        {
-          "hidden": true,
-          "style": "light"
-        }
-      ],
-      [
-        "expo-navigation-bar",
-        {
-          "hidden": true,
-          "style": "dark"
-        }
-      ]
-    ],
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true
     },
@@ -36,6 +20,11 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-status-bar",
+      "expo-router"
+    ],
+    "scheme": "periferialab"
   }
 }
