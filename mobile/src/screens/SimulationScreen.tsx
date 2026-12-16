@@ -90,6 +90,15 @@ function describe(c: ScenarioConfig) {
   if (!parts.length) return "Sem medidas";
   return parts.join(" + ") + (shared !== undefined ? adherence(shared) : "");
 }
+const weeksLabel = (n: number) => `${n} ${n === 1 ? "semana" : "semanas"}`;
+/** Todos os parâmetros de uma medida ativa, por extenso. */
+function measureDetails(c: ScenarioConfig, id: MeasureId) {
+  const m = MEASURES[id];
+  if (!m.end) return `Cobertura de ${c.coverage}% · campanha de ${weeksLabel(c.campaign)} a partir da semana ${c.vaccineStart} · eficácia de ${c.efficacy}% · proteção contra óbito de ${c.deathProtection}%`;
+  const effect = c[ADVANCED[id][0][0]];
+  const period = c[m.start] === c[m.end] ? `só na semana ${c[m.start]}` : `semanas ${c[m.start]} a ${c[m.end]}`;
+  return `Adesão de ${c[m.level]}% · ${period} · ${id === "mask" ? "eficácia" : "redução de contatos"} de ${effect}%`;
+}
 /** Ajusta os períodos quando a duração muda; um fim que ia até a última semana continua indo. */
 function fitWeeks(c: ScenarioConfig, oldWeeks: number, weeks: number): ScenarioConfig {
   const next = { ...c };
@@ -117,6 +126,8 @@ export default function SimulationScreen() {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [error, setError] = useState("");
+  // Sem resultado (antes de rodar ou após mudar um parâmetro) as abas somem e só há a simulação.
+  const activeTab = result ? tab : "simulation";
   const busy = useRef(false);
   const cancelled = useRef(false);
   const mounted = useRef(true);
@@ -208,6 +219,28 @@ export default function SimulationScreen() {
   const labelA = masks || custom ? describe(scenarios.A) : "Sem intervenção";
   const labelB = describe(scenarios.B);
   const scenarioPicker = custom && <View style={{marginBottom:12}}><Text style={styles.cardLabel}>CONFIGURANDO</Text><SegmentedControl options={[{label:"Cenário A",value:"A"},{label:"Cenário B",value:"B"}]} value={editing} onChange={setEditing}/></View>;
+  const paramRow = (label: string, value: string) => <View style={styles.paramRow}><Text style={[styles.description,styles.paramLabel]}>{label}</Text><Text style={styles.paramValue}>{value}</Text></View>;
+  const scenarioSummary = (id: ScenarioId) => {
+    const active = MEASURE_IDS.filter(m => scenarios[id][m]);
+    return <View style={styles.scenarioSummary}>
+      <Text style={styles.cardLabel}>CENÁRIO {id}</Text>
+      {active.length ? active.map(m => <View key={m}><Text style={styles.paramValue}>{MEASURES[m].label}</Text><Text style={styles.description}>{measureDetails(scenarios[id],m)}</Text></View>)
+        : <Text style={styles.description}>Sem medidas de proteção</Text>}
+    </View>;
+  };
+  // Quadro mostrado antes e durante a execução: tudo o que será simulado.
+  const experimentCard = <View style={styles.card}>
+    <Text style={styles.scenarioTitle}>Experimento {running ? "em andamento" : "pronto para executar"}</Text>
+    {paramRow("Cidade", cityName)}
+    {paramRow("População", validCity ? `${fmt(population)} hab.` : "inválida")}
+    {paramRow("Doença", DISEASE_PROFILES[disease].name)}
+    {paramRow("Velocidade de contágio", `${transmission}%`)}
+    {paramRow("Duração", weeksLabel(weeks))}
+    {paramRow("Semente aleatória", seedText.trim() || "sorteada")}
+    {scenarioSummary("A")}
+    {scenarioSummary("B")}
+    {!running && <Text style={[styles.description,styles.scenarioSummary]}>Para mudar algum valor, toque em ⚙ Configurações.</Text>}
+  </View>;
   // Medidas cujos parâmetros de modelo (aba Avançadas) se aplicam ao cenário em edição.
   const modelMeasures: MeasureId[] = vaccination ? ["vaccine"] : masks ? ["mask","distance"] : MEASURE_IDS.filter(id=>cfg[id]);
   return <View style={styles.container}>
@@ -217,16 +250,16 @@ export default function SimulationScreen() {
       <View style={styles.stat}><TouchableOpacity accessibilityRole="button" disabled={running} onPress={()=>router.canGoBack() ? router.back() : router.replace("/")}><Text style={styles.link}>‹ Missões</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:settingsOpen,disabled:running}} disabled={running} onPress={()=>setSettingsOpen(v=>!v)}><Text style={styles.link}>{"⚙ Configurações"}</Text></TouchableOpacity></View>
       <Text style={styles.title}>{missionTitle}</Text>
       <Text style={styles.description}>{cityName} · {validCity ? `${fmt(population)} hab.` : "População inválida"} · {weeks} semanas</Text>
-      {<SegmentedControl options={[{label:"Simulação",value:"simulation"},{label:"Gráficos",value:"charts"},{label:"Resultados",value:"results"}]} value={tab} onChange={setTab}/>}
+      {result && <SegmentedControl options={[{label:"Simulação",value:"simulation"},{label:"Gráficos",value:"charts"},{label:"Resultados",value:"results"}]} value={tab} onChange={setTab}/>}
     </View>
-    <ScrollView key={tab} style={{flex:1}} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView key={activeTab} style={{flex:1}} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
 
-      {tab === "simulation" && <>
+      {activeTab === "simulation" && <>
         <View style={styles.card}><Text style={styles.cardLabel}>HIPÓTESE CIENTÍFICA</Text><Text style={styles.description}>{hypothesis}</Text></View>
-        {result ? <SpatialSimulation result={result} labelA={labelA} labelB={labelB}/> : <View style={styles.card}><Text style={styles.scenarioTitle}>Experimento {running?"em andamento":"pronto para configurar"}</Text><Text style={styles.description}>A — {labelA}</Text><Text style={styles.description}>B — {labelB}</Text><Text style={styles.description}>Execute a simulação para visualizar a propagação espacial.</Text></View>}
+        {result ? <SpatialSimulation result={result} labelA={labelA} labelB={labelB}/> : experimentCard}
       </>}
-      {tab === "charts" && (result ? <SimulationCharts result={result} labelA={labelA} labelB={labelB}/> : <View style={styles.card}><Text style={styles.description}>Execute a simulação para visualizar os gráficos.</Text></View>)}
-      {tab === "results" && (result ? <SimulationResults result={result} labelA={labelA} labelB={labelB}/> : <View style={styles.card}><Text style={styles.description}>Execute a simulação para visualizar os resultados.</Text></View>)}
+      {result && activeTab === "charts" && <SimulationCharts result={result} labelA={labelA} labelB={labelB}/>}
+      {result && activeTab === "results" && <SimulationResults result={result} labelA={labelA} labelB={labelB}/>}
     </ScrollView>
     <SettingsPanel visible={settingsOpen} onClose={()=>setSettingsOpen(false)} basic={<>
     <View style={styles.card}><Text style={styles.cardLabel}>SEU EXPERIMENTO</Text>
@@ -272,6 +305,6 @@ export default function SimulationScreen() {
 function createStyles(theme: Theme) {
   const { colors, spacing, typography, radius, layout } = theme;
   return StyleSheet.create({
-  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},measure:{gap:4,marginBottom:12},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
+  top:{paddingHorizontal:spacing.md,paddingVertical:spacing.xs,gap:spacing.xs,borderBottomWidth:1,borderBottomColor:colors.border},bottom:{padding:spacing.md,gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},link:{color:colors.accent,fontWeight:"600",minHeight:48,textAlignVertical:"center"},container:{flex:1,backgroundColor:colors.background},content:{padding:spacing.md,paddingBottom:spacing.lg},label:{color:colors.accent,fontSize:11,fontWeight:"700",marginBottom:12},title:{color:colors.text,...typography.section,fontSize:16,lineHeight:22},card:{backgroundColor:colors.surface,borderColor:colors.border,borderWidth:1,borderRadius:10,padding:18,marginBottom:12},cardLabel:{color:colors.muted,fontSize:11,marginBottom:8},cardValue:{color:colors.text,fontSize:18,fontWeight:"600"},description:{color:colors.muted,fontSize:14,lineHeight:22},scenarioTitle:{color:colors.accent,fontSize:14,fontWeight:"700",marginBottom:12},button:{backgroundColor:colors.primary,padding:17,borderRadius:10,alignItems:"center",marginVertical:12},buttonText:{color:colors.text,fontWeight:"700"},choices:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:12},measure:{gap:4,marginBottom:12},paramRow:{flexDirection:"row",justifyContent:"space-between",gap:12,paddingVertical:2},paramLabel:{flexShrink:1},paramValue:{color:colors.text,fontSize:14,lineHeight:22,fontWeight:"600",flexShrink:1},scenarioSummary:{borderTopWidth:1,borderTopColor:colors.border,marginTop:12,paddingTop:12,gap:4},choice:{backgroundColor:colors.control,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget,justifyContent:"center",padding:12,borderRadius:8,marginTop:6},selected:{backgroundColor:colors.selectedSurface,borderColor:colors.accent},stat:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:0},track:{height:8,backgroundColor:colors.border,borderRadius:4,overflow:"hidden",marginVertical:10},fill:{height:8,backgroundColor:colors.accent},seedInput:{color:colors.text,backgroundColor:colors.control,padding:12,borderRadius:radius.md,borderWidth:1,borderColor:colors.controlBorder,minHeight:layout.minTouchTarget}
 });
 }
